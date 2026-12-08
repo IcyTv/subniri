@@ -9,6 +9,12 @@ use std::sync::{
 pub(super) enum Target {
 	Route(PwDeviceState),
 	Node(Node),
+	/// Sets one key on the `default` metadata object (subject 0).
+	Metadata {
+		proxy: Metadata,
+		key: &'static str,
+		value: String,
+	},
 	#[cfg(test)]
 	Probe(Box<dyn FnOnce() -> std::io::Result<()> + Send>),
 }
@@ -56,6 +62,9 @@ impl Write {
 							.push_property(Route::Props, PropertyFlags::empty(), props)
 					}),
 				)
+			}
+			Target::Metadata { proxy, key, value } => {
+				proxy.set_property(0, Some(key), Some("Spa:String:JSON"), Some(&value))
 			}
 			Target::Node(proxy) => proxy.set_param(
 				ParamType::Props,

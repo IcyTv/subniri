@@ -289,6 +289,7 @@ impl Module {
 			(Self::Volume(Ok(volume)), ModuleMessage::Volume(message)) => {
 				return volume.update(message).map(ModuleMessage::Volume);
 			}
+			(Self::Volume(Ok(volume)), ModuleMessage::PopupClosed) => volume.popup_closed(),
 			(
 				Self::Network(_),
 				ModuleMessage::Network(network::integration::Message::OpenPopup(bounds)),

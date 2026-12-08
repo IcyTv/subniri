@@ -6,6 +6,8 @@ use std::{
 
 const REMOTE: &str = "subniri-pipewire-test";
 const SINK: &str = "subniri-test-sink";
+const OTHER_SINK: &str = "subniri-test-sink-2";
+const SOURCE: &str = "subniri-test-source";
 
 // No session manager, hardware discovery, real-time scheduling or D-Bus.
 const CONFIG: &str = r#"
@@ -34,6 +36,20 @@ context.objects = [
         media.class = Audio/Sink
         audio.position = [ FL FR ]
     } }
+    { factory = adapter args = {
+        factory.name = support.null-audio-sink
+        node.name = subniri-test-sink-2
+        node.description = "Subniri second test sink"
+        media.class = Audio/Sink
+        audio.position = [ FL FR ]
+    } }
+    { factory = adapter args = {
+        factory.name = support.null-audio-sink
+        node.name = subniri-test-source
+        node.description = "Subniri isolated test source"
+        media.class = Audio/Source
+        audio.position = [ FL FR ]
+    } }
 ]
 "#;
 
@@ -53,10 +69,13 @@ async fn popup_layout_child() -> Result<(), Error> {
 	require_child()?;
 	let mut volume = Volume::new()?;
 	receive_until(&mut volume, |volume| {
-		volume
-			.devices
-			.values()
-			.any(|node| node.name.as_deref() == Some(SINK))
+		volume.default_metadata.is_some()
+			&& [SINK, OTHER_SINK].iter().all(|name| {
+				volume
+					.devices
+					.values()
+					.any(|node| node.name.as_deref() == Some(*name))
+			})
 	})
 	.await?;
 	let _ = volume.update(Message::PwEvent(PwEvent::DefaultSinkChanged(SINK.into())));
@@ -73,7 +92,13 @@ async fn popup_layout_child() -> Result<(), Error> {
 		)?;
 		assert_eq!(popup.nodes.first().ok_or("missing popup")?.width, 320.0);
 		assert!(popup.texts.contains_key("Input"));
-		assert!(popup.texts.contains_key("Read-only"));
+		// The private daemon has no source, so only the input is unavailable.
+		assert!(popup.texts.contains_key("Unavailable"));
+		assert!(popup.texts.contains_key("Active"));
+		assert!(
+			!popup.texts.contains_key("Subniri second test sink"),
+			"the device menu starts collapsed"
+		);
 		let sliders = popup
 			.nodes
 			.iter()
@@ -101,6 +126,26 @@ async fn popup_layout_child() -> Result<(), Error> {
 			);
 		}
 		assert_eq!(sliders[0].width, sliders[1].width);
+
+		let collapsed_height = popup.nodes.first().ok_or("missing popup")?.height;
+		let _ = volume.update(Message::ToggleSinkMenu);
+		let expanded = layout_tests::capture(
+			volume.view_popup(colors),
+			&mut renderer,
+			colors,
+			&format!("audio-menu-{theme}"),
+		)?;
+		volume.popup_closed();
+		let expanded_popup = expanded.nodes.first().ok_or("missing popup")?;
+		assert_eq!(
+			expanded_popup.width, 320.0,
+			"the menu must not widen the popup"
+		);
+		assert!(
+			expanded_popup.height > collapsed_height,
+			"the menu grows the popup"
+		);
+		assert!(expanded.texts.contains_key("Subniri second test sink"));
 
 		let button = layout_tests::capture(
 			volume.view(colors).into(),
@@ -509,5 +554,202 @@ async fn default_before_node_child() -> Result<(), Error> {
 	let _ = volume.update(Message::PwEvent(PwEvent::DefaultSinkChanged(String::new())));
 	assert!(volume.default_sink.is_none());
 	assert!(volume.default_sink_name.is_none());
+	Ok(())
+}
+
+#[test]
+fn route_follows_the_nodes_profile_device() {
+	const OUT: u32 = SPA_DIRECTION_OUTPUT;
+	const IN: u32 = SPA_DIRECTION_INPUT;
+	// One HDMI card with several active output routes, as reported live.
+	let routes = HashMap::from([
+		((45, OUT, 0), "HDMI4"),
+		((45, OUT, 1), "HDMI3"),
+		((45, OUT, 3), "HDMI1"),
+	]);
+
+	assert_eq!(select_route(&routes, 45, OUT, Some(0)), Some(&"HDMI4"));
+	assert_eq!(select_route(&routes, 45, OUT, Some(3)), Some(&"HDMI1"));
+	assert_eq!(
+		select_route(&routes, 45, OUT, Some(2)),
+		None,
+		"inactive route"
+	);
+	assert_eq!(
+		select_route(&routes, 45, OUT, None),
+		None,
+		"ambiguous without profile device"
+	);
+	assert_eq!(
+		select_route(&routes, 45, IN, Some(0)),
+		None,
+		"wrong direction"
+	);
+	assert_eq!(
+		select_route(&routes, 46, OUT, Some(0)),
+		None,
+		"other device"
+	);
+}
+
+#[test]
+fn single_route_per_direction_is_used_without_profile_device() {
+	const OUT: u32 = SPA_DIRECTION_OUTPUT;
+	const IN: u32 = SPA_DIRECTION_INPUT;
+	// A laptop card: speaker output and microphone input on one device.
+	let routes = HashMap::from([((46, OUT, 0), "Speaker"), ((46, IN, 2), "Mic1")]);
+
+	assert_eq!(select_route(&routes, 46, OUT, None), Some(&"Speaker"));
+	assert_eq!(select_route(&routes, 46, IN, None), Some(&"Mic1"));
+	assert_eq!(select_route(&routes, 46, IN, Some(2)), Some(&"Mic1"));
+}
+
+#[test]
+fn pending_volume_echo_matching_tolerates_float_noise() {
+	assert!(channels_match(
+		&[0.08828, 0.08828],
+		&[0.088_28, 0.088_280_01]
+	));
+	assert!(!channels_match(&[0.08828, 0.08828], &[0.063997, 0.063997]));
+	assert!(!channels_match(&[0.5], &[0.5, 0.5]));
+}
+
+#[test]
+#[ignore = "requires pipewire and pw-metadata; creates only private null sinks"]
+fn selecting_a_sink_configures_the_default() -> Result<(), Error> {
+	run_private("modules::volume::tests::select_sink_child")
+}
+
+#[tokio::test]
+#[ignore = "private PipeWire subprocess helper"]
+async fn select_sink_child() -> Result<(), Error> {
+	require_child()?;
+	let mut volume = Volume::new()?;
+	receive_until(&mut volume, |volume| {
+		volume.default_metadata.is_some()
+			&& [SINK, OTHER_SINK].iter().all(|name| {
+				volume
+					.devices
+					.values()
+					.any(|node| node.name.as_deref() == Some(*name))
+			})
+	})
+	.await?;
+	let _ = volume.update(Message::PwEvent(PwEvent::DefaultSinkChanged(SINK.into())));
+	let options: Vec<_> = volume
+		.device_options(DefaultKind::Sink)
+		.iter()
+		.map(|node| node.label.clone())
+		.collect();
+	assert_eq!(
+		options,
+		["Subniri isolated test sink", "Subniri second test sink"]
+	);
+
+	let _ = volume.update(Message::ToggleSinkMenu);
+	assert!(volume.sink_menu_open);
+	let other = volume
+		.devices
+		.values()
+		.find(|node| node.name.as_deref() == Some(OTHER_SINK))
+		.ok_or("missing second sink")?
+		.id;
+	let _ = volume.update(Message::SelectDefaultSink(other));
+	assert!(!volume.sink_menu_open, "selecting closes the menu");
+
+	// No session manager runs here, so only the configured key changes.
+	let deadline = Instant::now() + Duration::from_secs(2);
+	loop {
+		let output = Command::new("pw-metadata")
+			.args(["-r", REMOTE, "0", "default.configured.audio.sink"])
+			.output()?;
+		let stdout = String::from_utf8_lossy(&output.stdout);
+		if stdout.contains(&format!("{{\"name\":\"{OTHER_SINK}\"}}")) {
+			break;
+		}
+		if Instant::now() >= deadline {
+			return Err(format!("configured default sink was not written: {stdout}").into());
+		}
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+
+	// Sources are not sinks: the request must be refused, not written.
+	let _ = volume.update(Message::SelectDefaultSource(other));
+	let output = Command::new("pw-metadata")
+		.args(["-r", REMOTE, "0", "default.configured.audio.source"])
+		.output()?;
+	assert!(!String::from_utf8_lossy(&output.stdout).contains(OTHER_SINK));
+
+	volume.popup_closed();
+	let _ = volume.update(Message::ToggleSourceMenu);
+	volume.popup_closed();
+	assert!(!volume.sink_menu_open && !volume.source_menu_open);
+	Ok(())
+}
+
+#[test]
+#[ignore = "requires pipewire; creates only a private null source"]
+fn source_volume_and_mute_are_writable() -> Result<(), Error> {
+	run_private("modules::volume::tests::source_controls_child")
+}
+
+#[tokio::test]
+#[ignore = "private PipeWire subprocess helper"]
+async fn source_controls_child() -> Result<(), Error> {
+	require_child()?;
+	let mut volume = Volume::new()?;
+	receive_until(&mut volume, |volume| {
+		[SINK, SOURCE].iter().all(|name| {
+			volume.devices.values().any(|node| {
+				node.name.as_deref() == Some(*name) && !node.volume.channel_volums.is_empty()
+			})
+		})
+	})
+	.await?;
+	let _ = volume.update(Message::PwEvent(PwEvent::DefaultSinkChanged(SINK.into())));
+	let _ = volume.update(Message::PwEvent(PwEvent::DefaultSourceChanged(
+		SOURCE.into(),
+	)));
+	let source = volume.default_source.ok_or("missing default source")?;
+	let sink = volume.default_sink.ok_or("missing default sink")?;
+	let sink_before = volume.devices[&sink].volume.normalized();
+
+	// Must be confirmed by the server, not only shown optimistically: wait for
+	// the pending write to clear, then compare the reported value.
+	let _ = volume.update(Message::DefaultSourceVolumeSetRequest(0.4));
+	receive_until(&mut volume, |volume| {
+		!volume.pending_volumes.contains_key(&source)
+			&& (volume.devices[&source].volume.normalized() - 0.4).abs() < 0.01
+	})
+	.await
+	.map_err(|error| format!("source volume write was not confirmed: {error}"))?;
+	assert!(
+		(volume.devices[&sink].volume.normalized() - sink_before).abs() < 0.001,
+		"a source write must not touch the sink"
+	);
+
+	// Interleaved writes keep separate pending state per node.
+	let _ = volume.update(Message::DefaultSourceVolumeSetRequest(0.6));
+	let _ = volume.update(Message::DefaultSinkVolumeSetRequest(0.3));
+	assert!(volume.pending_volumes.contains_key(&source));
+	assert!(volume.pending_volumes.contains_key(&sink));
+	receive_until(&mut volume, |volume| {
+		volume.pending_volumes.is_empty()
+			&& (volume.devices[&source].volume.normalized() - 0.6).abs() < 0.01
+			&& (volume.devices[&sink].volume.normalized() - 0.3).abs() < 0.01
+	})
+	.await
+	.map_err(|error| format!("interleaved writes were not confirmed: {error}"))?;
+
+	let channels = volume.devices[&source].volume.channel_volums.clone();
+	let _ = volume.update(Message::DefaultSourceMuteToggleRequest);
+	receive_until(&mut volume, |volume| volume.devices[&source].volume.mute).await?;
+	assert!(!volume.devices[&sink].volume.mute, "sink stays unmuted");
+	assert_eq!(
+		volume.devices[&source].volume.channel_volums, channels,
+		"mute-only commands must not replace channel volumes"
+	);
+	let _ = volume.update(Message::DefaultSourceMuteRequest(false));
+	receive_until(&mut volume, |volume| !volume.devices[&source].volume.mute).await?;
 	Ok(())
 }

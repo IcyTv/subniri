@@ -65,8 +65,16 @@ pub enum Message {
 	DefaultSinkVolumeSetRequest(f32),
 	DefaultSinkMuteRequest(bool),
 	DefaultSinkMuteToggleRequest,
+	DefaultSourceVolumeSetRequest(f32),
+	DefaultSourceMuteRequest(bool),
+	DefaultSourceMuteToggleRequest,
+	ToggleSinkMenu,
+	ToggleSourceMenu,
+	SelectDefaultSink(Id),
+	SelectDefaultSource(Id),
 	HealthCheck,
 	ReconnectFinished(Result<PwConnection, String>),
+	PendingVolumeExpired { node: Id, seq: u64 },
 	PwEvent(PwEvent),
 	Noop,
 }
@@ -81,6 +89,10 @@ pub(crate) enum PwEvent {
 		device_id: Id,
 		proxy: Device,
 		route: PwRoute,
+	},
+	UpsertMetadata {
+		id: Id,
+		proxy: Metadata,
 	},
 	Disconnected(Id),
 	DefaultSourceChanged(String),
@@ -103,6 +115,9 @@ impl fmt::Debug for PwEvent {
 		match self {
 			Self::UpsertNode { node, .. } => {
 				f.debug_struct("UpsertNode").field("node", node).finish()
+			}
+			Self::UpsertMetadata { id, .. } => {
+				f.debug_struct("UpsertMetadata").field("id", id).finish()
 			}
 			Self::Disconnected(id) => f.debug_tuple("Disconnected").field(id).finish(),
 			Self::UpsertDeviceRoute {
@@ -175,6 +190,9 @@ impl fmt::Debug for PwConnection {
 pub(crate) struct PwNode {
 	id: Id,
 	device_id: Option<Id>,
+	/// `card.profile.device`: selects this node's route among the device's
+	/// active routes (one card can expose several output sinks at once).
+	profile_device: Option<i32>,
 	name: Option<String>,
 	label: String,
 	is_sink: bool,
@@ -204,7 +222,10 @@ pub struct Volume {
 
 	devices: HashMap<Id, PwNode>,
 	node_proxies: HashMap<Id, Node>,
-	device_routes: HashMap<Id, PwDeviceState>,
+	/// Active routes keyed by `(device id, direction, route device)`.
+	device_routes: HashMap<RouteKey, PwDeviceState>,
+	/// The `default` metadata object, through which defaults are configured.
+	default_metadata: Option<(Id, Metadata)>,
 	default_source: Option<Id>,
 	default_sink: Option<Id>,
 	default_source_name: Option<String>,
@@ -212,7 +233,25 @@ pub struct Volume {
 	reconnect_attempt: u32,
 	reconnect_in_flight: bool,
 	pending_health_check: Option<(u32, Instant)>,
+	/// Unconfirmed volume writes, per node.
+	pending_volumes: HashMap<Id, PendingVolume>,
+	pending_volume_seq: u64,
+	sink_menu_open: bool,
+	source_menu_open: bool,
 }
+
+/// A volume write that PipeWire has not echoed back yet.
+///
+/// Until it is echoed, older in-flight echoes would otherwise snap the
+/// displayed volume back and make relative (scroll) changes accumulate on a
+/// stale value.
+#[derive(Debug, Clone)]
+struct PendingVolume {
+	channels: Vec<f32>,
+	seq: u64,
+}
+
+const PENDING_VOLUME_TIMEOUT: Duration = Duration::from_millis(500);
 
 impl fmt::Debug for Volume {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -307,6 +346,9 @@ impl PwConnection {
 						node: PwNode {
 							id,
 							device_id: props.get("device.id").and_then(|id| id.parse().ok()),
+							profile_device: props
+								.get("card.profile.device")
+								.and_then(|device| device.parse().ok()),
 							name,
 							label,
 							is_sink: is_sink || is_duplex,
@@ -467,6 +509,13 @@ impl PwConnection {
 					metadata.add_listener(MetadataEvents {
 						property: Some(Box::new(property)),
 					});
+
+					if let Err(e) = event_tx.send_blocking(PwEvent::UpsertMetadata {
+						id,
+						proxy: metadata.clone(),
+					}) {
+						log::warn!("Failed to dispatch default metadata: {e}");
+					}
 				}
 			}
 		};
@@ -521,6 +570,7 @@ impl Volume {
 			devices: HashMap::new(),
 			node_proxies: HashMap::new(),
 			device_routes: HashMap::new(),
+			default_metadata: None,
 			default_source: None,
 			default_sink: None,
 			default_source_name: None,
@@ -528,6 +578,10 @@ impl Volume {
 			reconnect_attempt: 0,
 			reconnect_in_flight: false,
 			pending_health_check: None,
+			pending_volumes: HashMap::new(),
+			pending_volume_seq: 0,
+			sink_menu_open: false,
+			source_menu_open: false,
 		})
 	}
 
@@ -564,13 +618,28 @@ impl Volume {
 				proxy,
 				route,
 			}) => {
-				self.device_routes
-					.insert(device_id, PwDeviceState { proxy, route });
+				self.device_routes.insert(
+					(device_id, route.direction, route.device),
+					PwDeviceState { proxy, route },
+				);
+				Task::none()
+			}
+			Message::PwEvent(PwEvent::UpsertMetadata { id, proxy }) => {
+				self.default_metadata = Some((id, proxy));
 				Task::none()
 			}
 			Message::PwEvent(PwEvent::Disconnected(id)) => {
+				if self
+					.default_metadata
+					.as_ref()
+					.is_some_and(|(metadata_id, _)| *metadata_id == id)
+				{
+					self.default_metadata = None;
+				}
 				let _ = self.node_proxies.remove(&id);
-				let _ = self.device_routes.remove(&id);
+				self.device_routes
+					.retain(|(device_id, ..), _| *device_id != id);
+				let _ = self.pending_volumes.remove(&id);
 				let _ = self.devices.remove(&id);
 				self.resolve_defaults();
 				Task::none()
@@ -585,7 +654,17 @@ impl Volume {
 				self.resolve_defaults();
 				Task::none()
 			}
-			Message::PwEvent(PwEvent::VolumeChanged { node, volume }) => {
+			Message::PwEvent(PwEvent::VolumeChanged { node, mut volume }) => {
+				if let Some(channels) = &volume.channel_volums
+					&& let Some(pending) = self.pending_volumes.get(&node)
+				{
+					if channels_match(channels, &pending.channels) {
+						self.pending_volumes.remove(&node);
+					} else {
+						// An echo of an older write; keep the requested value.
+						volume.channel_volums = None;
+					}
+				}
 				if let Some(node) = self.devices.get_mut(&node) {
 					node.volume.merge(volume);
 				} else {
@@ -623,82 +702,229 @@ impl Volume {
 			}
 			Message::HealthCheck => self.run_health_check(),
 			Message::ReconnectFinished(result) => self.finish_reconnect(result),
-			Message::DefaultSinkVolumeChangeRequest(delta) => {
-				self.change_default_sink_volume(delta)
+			Message::PendingVolumeExpired { node, seq } => {
+				if self
+					.pending_volumes
+					.get(&node)
+					.is_some_and(|pending| pending.seq == seq)
+				{
+					self.pending_volumes.remove(&node);
+					// The echo never matched (e.g. the server adjusted the value);
+					// fall back to reading the server's state again.
+					if let Some(proxy) = self.node_proxies.get(&node)
+						&& let Err(error) =
+							proxy.enum_params(0, Some(ParamType::Props), 0, u32::MAX, None)
+					{
+						log::warn!("Failed to re-read node props: {error}");
+					}
+				}
+				Task::none()
 			}
-			Message::DefaultSinkVolumeSetRequest(target) => self.set_default_sink_volume(target),
-			Message::DefaultSinkMuteRequest(mute) => self.set_default_sink_mute(mute),
-			Message::DefaultSinkMuteToggleRequest => self.default_sink_toggle_mute(),
+			Message::DefaultSinkVolumeChangeRequest(delta) => {
+				self.change_default_volume(DefaultKind::Sink, delta)
+			}
+			Message::DefaultSinkVolumeSetRequest(target) => {
+				self.set_default_volume(DefaultKind::Sink, target)
+			}
+			Message::DefaultSinkMuteRequest(mute) => self.set_default_mute(DefaultKind::Sink, mute),
+			Message::DefaultSinkMuteToggleRequest => self.toggle_default_mute(DefaultKind::Sink),
+			Message::DefaultSourceVolumeSetRequest(target) => {
+				self.set_default_volume(DefaultKind::Source, target)
+			}
+			Message::DefaultSourceMuteRequest(mute) => {
+				self.set_default_mute(DefaultKind::Source, mute)
+			}
+			Message::DefaultSourceMuteToggleRequest => {
+				self.toggle_default_mute(DefaultKind::Source)
+			}
+			Message::ToggleSinkMenu => {
+				self.sink_menu_open = !self.sink_menu_open;
+				self.source_menu_open = false;
+				Task::none()
+			}
+			Message::ToggleSourceMenu => {
+				self.source_menu_open = !self.source_menu_open;
+				self.sink_menu_open = false;
+				Task::none()
+			}
+			Message::SelectDefaultSink(id) => {
+				self.sink_menu_open = false;
+				self.configure_default(id, DefaultKind::Sink)
+			}
+			Message::SelectDefaultSource(id) => {
+				self.source_menu_open = false;
+				self.configure_default(id, DefaultKind::Source)
+			}
 			Message::Noop => Task::none(),
 		}
 	}
 
-	fn change_default_sink_volume(&mut self, delta: f32) -> Task<Message> {
-		let Some(sink_id) = self.default_sink else {
-			return Task::none();
-		};
-		let Some(node) = self.devices.get(&sink_id) else {
+	/// The current default node of `kind`, if it is known.
+	fn default_node(&self, kind: DefaultKind) -> Option<&PwNode> {
+		let id = match kind {
+			DefaultKind::Sink => self.default_sink,
+			DefaultKind::Source => self.default_source,
+		}?;
+		self.devices.get(&id)
+	}
+
+	fn change_default_volume(&mut self, kind: DefaultKind, delta: f32) -> Task<Message> {
+		let Some(node) = self.default_node(kind) else {
 			return Task::none();
 		};
 		let current = node.volume.normalized();
-		self.set_default_sink_volume(current + delta)
+		self.set_default_volume(kind, current + delta)
 	}
 
-	fn set_default_sink_volume(&mut self, target: f32) -> Task<Message> {
+	fn set_default_volume(&mut self, kind: DefaultKind, target: f32) -> Task<Message> {
 		if !target.is_finite() {
 			log::warn!("Ignoring non-finite volume request");
 			return Task::none();
 		}
-		let Some(sink_id) = self.default_sink else {
+		let Some(node) = self.default_node(kind) else {
 			return Task::none();
 		};
-		let Some(node) = self.devices.get(&sink_id) else {
-			return Task::none();
-		};
-		let target = target.clamp(0.0, node.volume.max_normalized().max(1.0));
+		let node_id = node.id;
+		// The slider spans 0..=100%; scrolling must use the same scale, or a
+		// value above 100% jumps back as soon as the slider is touched.
+		let target = target.clamp(0.0, 1.0);
 		let channels = node.volume.channel_count();
 		let channel_volume = node.volume.raw_from_normalized(target);
 		let channel_volumes = vec![channel_volume; channels];
-		self.set_default_sink_props(Some(channel_volumes), None)
+		if let Err(task) = self.submit_default_props(kind, Some(channel_volumes.clone()), None) {
+			return task;
+		}
+
+		// Show the requested value right away so the next relative change
+		// builds on it instead of on the last (stale) server report.
+		if let Some(node) = self.devices.get_mut(&node_id) {
+			node.volume.channel_volums.clone_from(&channel_volumes);
+		}
+		self.pending_volume_seq = self.pending_volume_seq.wrapping_add(1);
+		let seq = self.pending_volume_seq;
+		self.pending_volumes.insert(
+			node_id,
+			PendingVolume {
+				channels: channel_volumes,
+				seq,
+			},
+		);
+
+		Task::perform(tokio::time::sleep(PENDING_VOLUME_TIMEOUT), move |()| {
+			Message::PendingVolumeExpired { node: node_id, seq }
+		})
 	}
 
-	fn set_default_sink_mute(&mut self, mute: bool) -> Task<Message> {
-		self.set_default_sink_props(None, Some(mute))
+	fn set_default_mute(&mut self, kind: DefaultKind, mute: bool) -> Task<Message> {
+		self.submit_default_props(kind, None, Some(mute))
+			.err()
+			.unwrap_or_else(Task::none)
 	}
 
-	fn set_default_sink_props(
-		&mut self, channels: Option<Vec<f32>>, mute: Option<bool>,
-	) -> Task<Message> {
-		let Some(sink_id) = self.default_sink else {
+	fn toggle_default_mute(&mut self, kind: DefaultKind) -> Task<Message> {
+		let Some(node) = self.default_node(kind) else {
 			return Task::none();
 		};
-		let Some(node) = self.devices.get(&sink_id) else {
-			return Task::none();
+		let mute = !node.volume.mute;
+		self.set_default_mute(kind, mute)
+	}
+
+	/// Queues a write to the default node of `kind`; `Err` carries the
+	/// follow-up task when nothing was queued.
+	fn submit_default_props(
+		&mut self, kind: DefaultKind, channels: Option<Vec<f32>>, mute: Option<bool>,
+	) -> Result<(), Task<Message>> {
+		let Some(node) = self.default_node(kind) else {
+			return Err(Task::none());
 		};
-		let target = if let Some(device) = node.device_id.and_then(|id| self.device_routes.get(&id))
-		{
+		let node_id = node.id;
+		let target = if let Some(device) = self.route_for(node, kind) {
 			writer::Target::Route(device.clone())
-		} else if let Some(proxy) = self.node_proxies.get(&sink_id) {
-			// Virtual sinks have no physical Device/Route, and hardware routes
+		} else if let Some(proxy) = self.node_proxies.get(&node_id) {
+			// Virtual nodes have no physical Device/Route, and hardware routes
 			// can temporarily disappear during a profile change. Node Props
 			// remain the control interface corresponding to our volume reads.
 			writer::Target::Node(proxy.clone())
 		} else {
-			log::warn!("No control proxy for default sink {sink_id}");
-			return Task::none();
+			log::warn!("No control proxy for default {kind:?} {node_id}");
+			return Err(Task::none());
 		};
 
 		let Some(connection) = self.connection.clone() else {
+			return Err(Task::none());
+		};
+		self.sink_writer
+			.submit(target, channels, mute, Some(connection))
+			.map_err(|error| self.handle_connection_lost(error))
+	}
+
+	/// Asks the session manager to make `id` the default sink or source.
+	///
+	/// Like `wpctl set-default`, this writes the *configured* default; the
+	/// session manager then updates the effective `default.audio.*` key, whose
+	/// change event moves our view over to the new device.
+	fn configure_default(&mut self, id: Id, kind: DefaultKind) -> Task<Message> {
+		let Some(name) = self
+			.devices
+			.get(&id)
+			.filter(|node| kind.accepts(node))
+			.and_then(|node| node.name.clone())
+		else {
+			log::warn!("Cannot make unknown or unnamed node {id} the default {kind:?}");
 			return Task::none();
+		};
+		let Some((_, metadata)) = self.default_metadata.clone() else {
+			log::warn!("No default metadata to configure the default {kind:?}");
+			return Task::none();
+		};
+		let Some(connection) = self.connection.clone() else {
+			return Task::none();
+		};
+
+		let target = writer::Target::Metadata {
+			proxy: metadata,
+			key: kind.configured_key(),
+			value: serde_json::json!({ "name": name }).to_string(),
 		};
 		if let Err(error) = self
 			.sink_writer
-			.submit(target, channels, mute, Some(connection))
+			.submit(target, None, None, Some(connection))
 		{
 			return self.handle_connection_lost(error);
 		}
-
 		Task::none()
+	}
+
+	/// Collapses the device menus so the popup reopens compact.
+	pub fn popup_closed(&mut self) {
+		self.sink_menu_open = false;
+		self.source_menu_open = false;
+	}
+
+	/// Selectable devices of `kind`, sorted by label.
+	fn device_options(&self, kind: DefaultKind) -> Vec<&PwNode> {
+		let mut options: Vec<_> = self
+			.devices
+			.values()
+			.filter(|node| kind.accepts(node))
+			.collect();
+		options.sort_by(|a, b| a.label.cmp(&b.label).then(a.id.cmp(&b.id)));
+		options
+	}
+
+	/// The active route controlling `node` as a `kind`, if it is backed by a
+	/// device. Duplex nodes have one route per direction.
+	fn route_for(&self, node: &PwNode, kind: DefaultKind) -> Option<&PwDeviceState> {
+		let direction = match kind {
+			DefaultKind::Sink => SPA_DIRECTION_OUTPUT,
+			DefaultKind::Source => SPA_DIRECTION_INPUT,
+		};
+		select_route(
+			&self.device_routes,
+			node.device_id?,
+			direction,
+			node.profile_device,
+		)
 	}
 
 	fn resolve_defaults(&mut self) {
@@ -714,19 +940,6 @@ impl Volume {
 				.find(|node| node.is_source && node.name.as_deref() == Some(name))
 				.map(|node| node.id)
 		});
-	}
-
-	fn default_sink_toggle_mute(&mut self) -> Task<Message> {
-		let Some(sink_id) = self.default_sink else {
-			return Task::none();
-		};
-		let Some(node) = self.devices.get(&sink_id) else {
-			return Task::none();
-		};
-
-		let is_muted = node.volume.mute;
-
-		self.set_default_sink_mute(!is_muted)
 	}
 
 	fn run_health_check(&mut self) -> Task<Message> {
@@ -813,6 +1026,8 @@ impl Volume {
 
 	fn clear_runtime_state(&mut self) {
 		self.sink_writer.invalidate();
+		self.pending_volumes.clear();
+		self.default_metadata = None;
 		self.devices.clear();
 		self.node_proxies.clear();
 		self.device_routes.clear();
@@ -936,7 +1151,7 @@ impl Volume {
 					.color(colors.secondary)
 					.size(12),
 				],
-				device_dropdown(sink_name, colors),
+				self.device_selector(DefaultKind::Sink, sink_name, colors),
 				row![
 					neo_button(svg(speaker_icon).width(18).height(18).style(move |_, _| {
 						svg::Style {
@@ -984,6 +1199,13 @@ impl Volume {
 		} else {
 			phosphor_icon!("microphone")
 		};
+		let mut input_slider = neo_slider(0.0..=1.0, source_volume.normalized())
+			.with_colors(colors)
+			.enabled(source_available)
+			.step(source_volume.step());
+		if source_available {
+			input_slider = input_slider.on_change_live(Message::DefaultSourceVolumeSetRequest);
+		}
 
 		let input = neo_card(
 			column![
@@ -993,23 +1215,38 @@ impl Volume {
 						..Default::default()
 					}),
 					space::horizontal(),
-					text("Read-only").color(colors.secondary).size(12)
+					text(if !source_available {
+						"Unavailable"
+					} else if source_volume.mute {
+						"Muted"
+					} else {
+						"Active"
+					})
+					.color(colors.secondary)
+					.size(12)
 				],
-				device_dropdown(source_name, colors),
+				self.device_selector(DefaultKind::Source, source_name, colors),
 				row![
 					neo_button(svg(mic_icon).width(18).height(18).style(move |_, _| {
 						svg::Style {
-							color: Some(colors.text),
+							color: Some(if source_volume.mute {
+								colors.on_accent
+							} else {
+								colors.text
+							}),
 						}
 					}))
 					.with_colors(colors)
-					.enabled(false)
+					.background(if source_volume.mute {
+						colors.feedback.danger
+					} else {
+						colors.surface
+					})
+					.on_press(Message::DefaultSourceMuteToggleRequest)
+					.enabled(source_available)
 					.width(36)
 					.height(36),
-					neo_slider(0.0..=1.0, source_volume.normalized())
-						.with_colors(colors)
-						.step(source_volume.step())
-						.enabled(false),
+					input_slider,
 					text(if source_available {
 						format!("{:.0}%", source_volume.percentage())
 					} else {
@@ -1039,30 +1276,111 @@ impl Volume {
 	}
 }
 
-/// Device switching is deferred; keep its dropdown affordance visible but inert.
-fn device_dropdown(label: &str, colors: Colors) -> Element<'_, Message> {
-	neo_button(
-		row![
-			text(label)
-				.size(14)
-				.color(colors.text)
-				.wrapping(text::Wrapping::None)
-				.ellipsis(text::Ellipsis::End)
-				.width(Length::Fill),
-			svg(phosphor_icon!("caret-down", "bold"))
-				.width(14)
-				.height(14)
-				.style(move |_, _| svg::Style {
-					color: Some(colors.secondary)
-				}),
-		]
-		.spacing(8)
-		.align_y(Alignment::Center),
-	)
-	.with_colors(colors)
-	.enabled(false)
-	.width(Length::Fill)
-	.into()
+impl Volume {
+	/// The current device of `kind` with an inline list to switch to another.
+	fn device_selector<'a>(
+		&'a self, kind: DefaultKind, label: &'a str, colors: Colors,
+	) -> Element<'a, Message> {
+		let (current, open, toggle): (_, _, Message) = match kind {
+			DefaultKind::Sink => (
+				self.default_sink,
+				self.sink_menu_open,
+				Message::ToggleSinkMenu,
+			),
+			DefaultKind::Source => (
+				self.default_source,
+				self.source_menu_open,
+				Message::ToggleSourceMenu,
+			),
+		};
+		let options = self.device_options(kind);
+		// Nothing to switch to: keep the affordance visible but inert.
+		let selectable =
+			options.iter().any(|node| Some(node.id) != current) && self.default_metadata.is_some();
+		let open = open && selectable;
+
+		let caret = if open {
+			phosphor_icon!("caret-up", "bold")
+		} else {
+			phosphor_icon!("caret-down", "bold")
+		};
+		let header = neo_button(
+			row![
+				device_label(label, colors),
+				svg(caret)
+					.width(14)
+					.height(14)
+					.style(move |_, _| svg::Style {
+						color: Some(colors.secondary)
+					}),
+			]
+			.spacing(8)
+			.align_y(Alignment::Center),
+		)
+		.with_colors(colors)
+		.enabled(selectable)
+		.on_press(toggle)
+		.width(Length::Fill);
+
+		if !open {
+			return header.into();
+		}
+
+		let list = column(options.into_iter().map(|node| {
+			let selected = Some(node.id) == current;
+			let select = match kind {
+				DefaultKind::Sink => Message::SelectDefaultSink(node.id),
+				DefaultKind::Source => Message::SelectDefaultSource(node.id),
+			};
+			let mut item = neo_button(device_label(&node.label, colors))
+				.with_colors(colors)
+				.background(if selected {
+					colors.raised
+				} else {
+					colors.surface
+				})
+				.width(Length::Fill);
+			if !selected {
+				item = item.on_press(select);
+			}
+			item.into()
+		}))
+		.spacing(4);
+
+		column![header, list].spacing(8).into()
+	}
+}
+
+fn device_label(label: &str, colors: Colors) -> Element<'_, Message> {
+	text(label)
+		.size(14)
+		.color(colors.text)
+		.wrapping(text::Wrapping::None)
+		.ellipsis(text::Ellipsis::End)
+		.width(Length::Fill)
+		.into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefaultKind {
+	Sink,
+	Source,
+}
+
+impl DefaultKind {
+	fn accepts(self, node: &PwNode) -> bool {
+		match self {
+			Self::Sink => node.is_sink,
+			Self::Source => node.is_source,
+		}
+	}
+
+	fn configured_key(self) -> &'static str {
+		match self {
+			Self::Sink => "default.configured.audio.sink",
+			Self::Source => "default.configured.audio.source",
+		}
+	}
 }
 
 #[derive(Debug, Default, Clone)]
@@ -1245,11 +1563,15 @@ fn decode_route(pod: &RawPodOwned) -> Result<Option<PwRoute>, pipewire_native_sp
 		}
 
 		Ok(match (index, device, direction) {
-			(Some(index), Some(device), Some(direction)) if direction == 1 => Some(PwRoute {
-				index,
-				device,
-				direction,
-			}),
+			(Some(index), Some(device), Some(direction))
+				if direction == SPA_DIRECTION_INPUT || direction == SPA_DIRECTION_OUTPUT =>
+			{
+				Some(PwRoute {
+					index,
+					device,
+					direction,
+				})
+			}
 			_ => None,
 		})
 	})?;
@@ -1335,6 +1657,37 @@ fn decode_numeric_pod(pod: &RawPod<'_>) -> Result<Option<f32>, pipewire_native_s
 	};
 
 	Ok(value)
+}
+
+/// `(device id, direction, route device)` of an active route.
+type RouteKey = (Id, u32, i32);
+
+const SPA_DIRECTION_INPUT: u32 = 0;
+const SPA_DIRECTION_OUTPUT: u32 = 1;
+
+/// Picks the `direction` route of `device_id` whose route device is
+/// `profile_device`.
+///
+/// Without a profile device, a device with a single active route in that
+/// direction is unambiguous; with several, guessing would change the wrong
+/// node.
+fn select_route<T>(
+	routes: &HashMap<RouteKey, T>, device_id: Id, direction: u32, profile_device: Option<i32>,
+) -> Option<&T> {
+	if let Some(profile_device) = profile_device {
+		return routes.get(&(device_id, direction, profile_device));
+	}
+
+	let mut candidates = routes
+		.iter()
+		.filter(|((id, route_direction, _), _)| *id == device_id && *route_direction == direction)
+		.map(|(_, state)| state);
+	let first = candidates.next()?;
+	candidates.next().is_none().then_some(first)
+}
+
+fn channels_match(a: &[f32], b: &[f32]) -> bool {
+	a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-4)
 }
 
 fn send_connection_lost(event_tx: &async_channel::Sender<PwEvent>, reason: String) {
