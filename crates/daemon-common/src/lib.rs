@@ -87,3 +87,11 @@ pub const NOTIFICATIONS_OBJECT_PATH: ObjectPath<'_> =
 	ObjectPath::from_static_str_checked("/de/icytv/subniri/Notifications");
 pub const NOTIFICATIONS_INTERFACE: InterfaceName<'_> =
 	InterfaceName::from_static_str_checked("de.icytv.subniri.Notifications");
+
+mod netmon;
+pub use netmon::*;
+
+pub const NETMON_BUS_NAME: BusName<'_> =
+	BusName::from_static_str_checked("de.icytv.subniri.NetMon");
+pub const NETMON_OBJECT_PATH: ObjectPath<'_> =
+	ObjectPath::from_static_str_checked("/de/icytv/subniri/NetMon");

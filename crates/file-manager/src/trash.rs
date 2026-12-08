@@ -276,12 +276,17 @@ impl Mountpoint {
 		let virtual_fs = matches!(
 			filesystem,
 			b"proc"
-				| b"sysfs" | b"devpts"
-				| b"cgroup" | b"cgroup2"
-				| b"pstore" | b"securityfs"
-				| b"debugfs" | b"tracefs"
+				| b"sysfs"
+				| b"devpts"
+				| b"cgroup"
+				| b"cgroup2"
+				| b"pstore"
+				| b"securityfs"
+				| b"debugfs"
+				| b"tracefs"
 				| b"configfs"
-				| b"bpf" | b"mqueue"
+				| b"bpf"
+				| b"mqueue"
 		);
 		Some(Self { path, virtual_fs })
 	}

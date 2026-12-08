@@ -1,0 +1,9 @@
+[build]
+target = "bpfel-unknown-none"
+
+[unstable]
+build-std = ["core"]
+
+[target.bpfel-unknown-none]
+# Emit BTF so the loader can relocate against the running kernel.
+rustflags = ["-C", "debuginfo=2", "-C", "link-arg=--btf"]

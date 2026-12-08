@@ -400,7 +400,9 @@ unsafe extern "C" fn converse(
 			3 | 4 => {
 				let text_ptr = unsafe { (*message).text };
 				if !text_ptr.is_null() {
-					let text = unsafe { CStr::from_ptr(text_ptr) }.to_string_lossy().into_owned();
+					let text = unsafe { CStr::from_ptr(text_ptr) }
+						.to_string_lossy()
+						.into_owned();
 					let _ = conversation.prompts.send(text);
 				}
 				continue;

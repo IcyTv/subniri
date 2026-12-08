@@ -153,8 +153,10 @@ impl Command {
 		matches!(
 			self,
 			Self::OpenWith
-				| Self::Tags | Self::Sort
-				| Self::View | Self::AdvancedCopy
+				| Self::Tags
+				| Self::Sort
+				| Self::View
+				| Self::AdvancedCopy
 				| Self::AdvancedMove
 		)
 	}
@@ -228,7 +230,8 @@ impl Action {
 				self.parent().menu_parent().unwrap_or(self.parent()),
 				Command::Delete
 					| Command::Trash
-					| Command::Copy | Command::Cut
+					| Command::Copy
+					| Command::Cut
 					| Command::Paste
 					| Command::AdvancedCopy
 					| Command::AdvancedMove
@@ -243,7 +246,8 @@ impl Action {
 				self.parent().menu_parent().unwrap_or(self.parent()),
 				Command::Delete
 					| Command::Trash
-					| Command::Copy | Command::Cut
+					| Command::Copy
+					| Command::Cut
 					| Command::Paste
 					| Command::AdvancedCopy
 					| Command::AdvancedMove

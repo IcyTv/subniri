@@ -38,6 +38,14 @@
               type = lib.types.attrs;
               default = {};
             };
+            services.dbus.packages = lib.mkOption {
+              type = lib.types.listOf lib.types.attrs;
+              default = [];
+            };
+            users = lib.mkOption {
+              type = lib.types.attrs;
+              default = {};
+            };
             assertions = lib.mkOption {
               type = lib.types.listOf lib.types.attrs;
               default = [];
@@ -54,6 +62,17 @@
     services.subniri.resumeRestart = {
       enable = true;
       users = ["fixture"];
+    };
+  };
+  netmon = evaluate {
+    services.subniri.netmon = {
+      enable = true;
+      package = {
+        type = "derivation";
+        name = "subniri-netmon";
+        outPath = "/fixture/netmon";
+        meta.mainProgram = "subniri-netmon";
+      };
     };
   };
   resumeDisabledPam = evaluate {
@@ -76,6 +95,12 @@ in
   assert resume.environment.systemPackages == [];
   assert resume.security.pam.services.frostguard.enable;
   assert resume.systemd.services ? subniri-resume-restart;
-  assert resumeDisabledPam.systemd.services.subniri-resume-restart == resume.systemd.services.subniri-resume-restart; {
-    passed = 13;
+  assert resumeDisabledPam.systemd.services.subniri-resume-restart == resume.systemd.services.subniri-resume-restart;
+  assert enabled.services.dbus.packages == [];
+  assert netmon.services.dbus.packages == [netmon.services.subniri.netmon.package];
+  assert netmon.users.users.subniri-netmon.isSystemUser;
+  assert netmon.systemd.services.subniri-netmon.serviceConfig.User == "subniri-netmon";
+  assert netmon.systemd.services.subniri-netmon.serviceConfig.AmbientCapabilities == ["CAP_BPF" "CAP_PERFMON"];
+  assert !(netmon.systemd.services.subniri-netmon ? wantedBy); {
+    passed = 19;
   }

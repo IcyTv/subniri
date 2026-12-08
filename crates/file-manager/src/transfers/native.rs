@@ -248,7 +248,8 @@ impl FileManager {
 				match result {
 					Ok(prepared)
 						if generation == self.drag.generation
-							&& self.drag.active && !self.drag.external =>
+							&& self.drag.active
+							&& !self.drag.external =>
 					{
 						self.native_drag.prepared = Some(prepared);
 						return self.try_start_native_drag();

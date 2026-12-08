@@ -375,9 +375,12 @@ impl<R: Renderer> Widget<Message, iced::Theme, R> for Gate<'_, R> {
 						key.as_ref(),
 						Key::Named(
 							Named::Escape
-								| Named::Enter | Named::Tab
-								| Named::ArrowDown | Named::ArrowUp
-								| Named::ArrowRight | Named::ArrowLeft
+								| Named::Enter
+								| Named::Tab
+								| Named::ArrowDown
+								| Named::ArrowUp
+								| Named::ArrowRight
+								| Named::ArrowLeft
 						)
 					) && !(focus.is_editing()
 						&& matches!(

@@ -8,6 +8,8 @@ documentation = "https://github.com/IcyTv/subniri"
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Built separately for the BPF target (nightly, build-std); see flake.nix.
+exclude = ["crates/netmon-ebpf"]
 
 [workspace.dependencies]
 async-channel = "2.5.0"

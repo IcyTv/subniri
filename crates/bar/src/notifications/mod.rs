@@ -116,6 +116,10 @@ impl Queue {
 			.any(|toast| toast.awaiting_presentation.is_some())
 	}
 
+	pub fn is_empty(&self) -> bool {
+		self.visible.is_empty() && self.pending.is_empty()
+	}
+
 	pub fn contains(&self, id: u32) -> bool {
 		self.visible
 			.iter()

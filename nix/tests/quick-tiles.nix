@@ -1,7 +1,7 @@
 # Evaluate with: import ./nix/tests/quick-tiles.nix { inherit lib; }
 # Uses the actual Home Manager module with small fixture options; no builds/services.
 {lib}: let
-  names = ["polarbar" "permafrostd" "avalaunch" "iceout" "snowconf" "subniri-cli" "icepickd"];
+  names = ["polarbar" "permafrostd" "avalaunch" "iceout" "frostguard" "snowconf" "fileberg" "subniri-cli" "icepickd" "thawth"];
   fixture = {
     type = "derivation";
     name = "fixture";

@@ -138,7 +138,8 @@ pub fn typo_match(text: &str, pattern: &str, options: &TypoOptions) -> Option<Ma
 			let score = 48 - distance as i64 * 12 - offset.min(20) as i64;
 			if distance > 0
 				&& distance <= max
-				&& score > 0 && best.as_ref().is_none_or(|m| score > m.score)
+				&& score > 0
+				&& best.as_ref().is_none_or(|m| score > m.score)
 			{
 				best = Some(Match {
 					score,

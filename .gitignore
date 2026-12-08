@@ -6,3 +6,4 @@
 /build
 /build-*
 test.kdl
+/crates/netmon-ebpf/target

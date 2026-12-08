@@ -73,22 +73,23 @@ impl Session {
 	/// Union of disabled footprints on this row, clipped before the supplied column.
 	/// Authored gaps are not in this set and therefore never disappear on exit.
 	fn removed_before(&self, row: u32, column: u32) -> u32 {
-		let mut intervals =
-			self.tiles
-				.iter()
-				.zip(&self.enabled)
-				.filter(|(tile, enabled)| {
-					!**enabled
-						&& tile.row <= row && row < tile.row.saturating_add(tile.tile.height)
-						&& tile.column < column
-				})
-				.map(|(tile, _)| {
-					(
-						tile.column,
-						tile.column.saturating_add(tile.tile.width).min(column),
-					)
-				})
-				.collect::<Vec<_>>();
+		let mut intervals = self
+			.tiles
+			.iter()
+			.zip(&self.enabled)
+			.filter(|(tile, enabled)| {
+				!**enabled
+					&& tile.row <= row
+					&& row < tile.row.saturating_add(tile.tile.height)
+					&& tile.column < column
+			})
+			.map(|(tile, _)| {
+				(
+					tile.column,
+					tile.column.saturating_add(tile.tile.width).min(column),
+				)
+			})
+			.collect::<Vec<_>>();
 		intervals.sort_unstable();
 		let mut end = 0;
 		let mut removed = 0;

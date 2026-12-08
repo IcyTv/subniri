@@ -25,7 +25,6 @@ impl ChargeLimitService {
 			start_threshold_path,
 		}
 	}
-
 }
 
 impl ChargeLimit for ChargeLimitService {

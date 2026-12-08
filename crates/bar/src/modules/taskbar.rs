@@ -5,13 +5,13 @@ use futures::{
 	stream::{self},
 };
 use iced::{
-	Element, Length, Subscription,
+	Element, Length, Rectangle, Subscription,
 	widget::{column, container, image, row, space, svg, text},
 };
 use neo_widgets::{
 	icons::{ResolvedIcon, background::resolve_from_window},
 	style::Colors,
-	widgets::{NeoContentSurfaceStyle, neo_button},
+	widgets::{NeoContentSurfaceStyle, neo_button, neo_card},
 };
 use niri_ipc::{
 	Action, Event, Reply, Request, Response, Window, Workspace, WorkspaceReferenceArg,
@@ -32,6 +32,7 @@ pub enum Message {
 	Event(Event),
 	FocusWorkspace(u64),
 	FocusWindow(u64),
+	OpenContextMenu(Rectangle),
 }
 
 #[derive(Clone)]
@@ -172,7 +173,7 @@ impl Taskbar {
 					log::warn!("Failed to focus window {id}: {error}");
 				}
 			}
-			Message::Event(_) => (),
+			Message::Event(_) | Message::OpenContextMenu(_) => (),
 		}
 	}
 
@@ -213,6 +214,14 @@ impl Taskbar {
 			.align_y(iced::Alignment::Center)
 			.into()
 	}
+
+	pub fn view_popup(&self, colors: Colors) -> Element<'_, Message> {
+		neo_card(text("TODO").color(colors.text))
+			.with_colors(colors)
+			.padding(8)
+			.background(colors.surface)
+			.into()
+	}
 }
 
 fn workspace_btn<'a>(
@@ -241,6 +250,7 @@ fn workspace_btn<'a>(
 			colors.surface
 		})
 		.on_press(Message::FocusWorkspace(workspace.id))
+		.on_context_menu_with_bounds(Message::OpenContextMenu)
 		.into()
 }
 

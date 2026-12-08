@@ -476,10 +476,11 @@ impl Notifications {
 			}
 			Message::Expire(generation, id, revision) => {
 				if generation != self.generation
-					|| !self.online || !self
-					.entries
-					.get(&id)
-					.is_some_and(|n| n.revision == revision)
+					|| !self.online
+					|| !self
+						.entries
+						.get(&id)
+						.is_some_and(|n| n.revision == revision)
 				{
 					return Task::none();
 				}
@@ -663,11 +664,24 @@ impl Notifications {
 				}
 			}
 		});
+		// Only tick while toasts are counting down or expiries are due; idle,
+		// every tick would just re-run update/view on every bar for nothing.
+		let tick = if self.needs_tick() {
+			iced::time::every(std::time::Duration::from_millis(100)).map(|_| Message::Tick)
+		} else {
+			Subscription::none()
+		};
 		Subscription::batch([
 			transport,
 			Subscription::run(focus::stream).map(Message::Focus),
-			iced::time::every(std::time::Duration::from_millis(100)).map(|_| Message::Tick),
+			tick,
 		])
+	}
+
+	fn needs_tick(&self) -> bool {
+		self.toasts.values().any(|queue| !queue.is_empty())
+			|| !self.transient_finished.is_empty()
+			|| self.expiry.values().any(|&(_, _, running)| !running)
 	}
 
 	pub fn view(&self, colors: Colors) -> Element<'_, Message> {

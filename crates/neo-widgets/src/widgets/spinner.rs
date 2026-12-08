@@ -162,7 +162,8 @@ impl Animation {
 	) -> Self {
 		let elapsed = now.duration_since(self.start());
 		#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-		let additional_rotation = ((now - self.last()).as_secs_f32() / rotation_duration.as_secs_f32()
+		let additional_rotation = ((now - self.last()).as_secs_f32()
+			/ rotation_duration.as_secs_f32()
 			* (u32::MAX) as f32) as u32;
 
 		match elapsed {

@@ -2,7 +2,7 @@
   description = "Build a cargo workspace";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     flake-utils.url = "github:numtide/flake-utils";
 
@@ -11,10 +11,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    cargo2nix = {
-      url = "github:cargo2nix/cargo2nix";
-      inputs.rust-overlay.follows = "rust-overlay";
-    };
+    crane.url = "github:ipetkov/crane";
 
     nvim = {
       url = "github:IcyTv/nvim.nix";
@@ -32,8 +29,8 @@
     nixpkgs,
     flake-utils,
     rust-overlay,
+    crane,
     nvim,
-    cargo2nix,
     ...
   }: let
     overlay = final: _prev: let
@@ -57,6 +54,7 @@
         fileberg
         icepickd
         thawth
+        subniri-netmon
         ;
     };
 
@@ -64,589 +62,65 @@
       system: let
         pkgs = import nixpkgs {
           inherit system;
-          overlays = [(import rust-overlay) cargo2nix.overlays.default];
+          overlays = [(import rust-overlay)];
           config.allowUnfreePredicate = pkg:
             builtins.elem (nixpkgs.lib.getName pkg) [
               "cmp-spell"
+              "copilot-language-server"
             ];
         };
 
         inherit (pkgs) lib;
 
-        rustToolchain = pkgs.rust-bin.stable.latest.minimal;
-        rustLib =
-          pkgs.rustBuilder.rustLib
-          // {
-            fetchCratesIo = {
-              name,
-              version,
-              sha256,
-            }:
-              pkgs.buildPackages.fetchurl {
-                name = "${name}-${version}.tar.gz";
-                url = "https://static.crates.io/crates/${name}/${name}-${version}.crate";
-                inherit sha256;
-              };
-          };
+        # rust-toolchain.toml pins the nightly. The dev shell gets every listed
+        # component; the Nix build only needs the minimal profile of that same
+        # nightly, so it doesn't pull in rustfmt/clippy/rust-analyzer.
+        toolchainChannel = (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
+        nightlyDate = lib.removePrefix "nightly-" toolchainChannel;
+        rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        craneLib = (crane.mkLib pkgs).overrideToolchain (p: p.rust-bin.nightly.${nightlyDate}.minimal);
 
-        mkOverride = args: rustLib.makeOverride args;
-        appendList = attr: values: drv: (drv.${attr} or []) ++ values;
-        appendScript = attr: script: drv: (drv.${attr} or "") + script;
+        # The netmon eBPF object is built with -Z build-std=core, which needs the
+        # standard library sources (and their vendored dependencies).
+        mkBpfToolchain = p: p.rust-bin.nightly.${nightlyDate}.minimal.override {extensions = ["rust-src"];};
+        bpfCraneLib = (crane.mkLib pkgs).overrideToolchain mkBpfToolchain;
 
-        cargoPatch = path: replacements: let
-          replaceArg = {
-            from,
-            to,
-          }: "--replace ${lib.escapeShellArg from} ${lib.escapeShellArg to}";
-          replaceArgs = lib.concatMapStringsSep " \\\n            " replaceArg replacements;
-        in "substituteInPlace ${path} \\\n            ${replaceArgs}\n";
-
-        winitWorkspaceMetadata = [
-          {
-            from = "rust-version.workspace = true";
-            to = ''rust-version = "1.70.0"'';
-          }
-          {
-            from = "repository.workspace = true";
-            to = ''repository = "https://github.com/rust-windowing/winit"'';
-          }
-          {
-            from = "license.workspace = true";
-            to = ''license = "Apache-2.0"'';
-          }
-          {
-            from = "edition.workspace = true";
-            to = ''edition = "2021"'';
-          }
-          {
-            from = "serde = { workspace = true, optional = true }";
-            to = ''serde = { version = "1", features = ["serde_derive"], optional = true }'';
-          }
-        ];
-
-        dpiWorkspaceMetadata =
-          winitWorkspaceMetadata
-          ++ [
-            {
-              from = "mint = { workspace = true, optional = true }";
-              to = ''mint = { version = "0.5.6", optional = true }'';
-            }
-          ];
-
-        icedWorkspaceMetadata = [
-          {
-            from = "rust-version.workspace = true";
-            to = ''rust-version = "1.92"'';
-          }
-          {
-            from = "version.workspace = true";
-            to = ''version = "0.15.0-dev"'';
-          }
-          {
-            from = "edition.workspace = true";
-            to = ''edition = "2024"'';
-          }
-          {
-            from = "authors.workspace = true";
-            to = "authors = []";
-          }
-          {
-            from = "license.workspace = true";
-            to = ''license = "MIT"'';
-          }
-          {
-            from = "repository.workspace = true";
-            to = ''repository = "https://github.com/iced-rs/iced"'';
-          }
-          {
-            from = "homepage.workspace = true";
-            to = ''homepage = "https://iced.rs"'';
-          }
-          {
-            from = "categories.workspace = true";
-            to = ''categories = ["gui"]'';
-          }
-          {
-            from = "keywords.workspace = true";
-            to = ''keywords = ["gui", "ui", "graphics", "interface", "widgets"]'';
-          }
-          {
-            from = "iced_debug.workspace = true";
-            to = ''iced_debug = { version = "0.15.0-dev", path = "debug" }'';
-          }
-          {
-            from = "iced_core.workspace = true";
-            to = ''iced_core = { version = "0.15.0-dev", path = "core" }'';
-          }
-          {
-            from = "iced_futures.workspace = true";
-            to = ''iced_futures = { version = "0.15.0-dev", path = "futures" }'';
-          }
-          {
-            from = "iced_renderer.workspace = true";
-            to = ''iced_renderer = { version = "0.15.0-dev", path = "renderer" }'';
-          }
-          {
-            from = "iced_runtime.workspace = true";
-            to = ''iced_runtime = { version = "0.15.0-dev", path = "runtime" }'';
-          }
-          {
-            from = "iced_widget.workspace = true";
-            to = ''iced_widget = { version = "0.15.0-dev", path = "widget" }'';
-          }
-          {
-            from = "iced_winit.workspace = true";
-            to = ''iced_winit = { version = "0.15.0-dev", path = "winit" }'';
-          }
-          {
-            from = "thiserror.workspace = true";
-            to = ''thiserror = "2"'';
-          }
-        ];
-
-        icedOptionalDeps = [
-          {
-            from = "iced_devtools.workspace = true";
-            to = ''iced_devtools = { version = "0.15.0-dev", path = "devtools", optional = true }'';
-          }
-          {
-            from = "iced_devtools.optional = true";
-            to = "# optional moved into inline table";
-          }
-          {
-            from = "iced_tester.workspace = true";
-            to = ''iced_tester = { version = "0.15.0-dev", path = "tester", optional = true }'';
-          }
-          {
-            from = "iced_tester.optional = true";
-            to = "# optional moved into inline table";
-          }
-          {
-            from = "iced_highlighter.workspace = true";
-            to = ''iced_highlighter = { version = "0.15.0-dev", path = "highlighter", optional = true }'';
-          }
-          {
-            from = "iced_highlighter.optional = true";
-            to = "# optional moved into inline table";
-          }
-          {
-            from = "image.workspace = true";
-            to = ''image = { version = "0.25", default-features = false, optional = true }'';
-          }
-          {
-            from = "image.optional = true";
-            to = "# optional moved into inline table";
-          }
-          {
-            from = "iced_wgpu.workspace = true";
-            to = ''iced_wgpu = { version = "0.15.0-dev", path = "wgpu" }'';
-          }
-          {
-            from = "[lints]\nworkspace = true";
-            to = "[lints]\n# removed workspace lint inheritance for cargo2nix";
-          }
-        ];
-
-        waylandRuntimeLibs = with pkgs; [wayland libxkbcommon vulkan-loader];
-        guiBuildInputs = with pkgs; [wayland libxkbcommon];
-
-        mkApplicationIcon = binName:
-          pkgs.runCommand "${binName}-icons" {
-            nativeBuildInputs = [pkgs.buildPackages.librsvg];
-          } ''
-            icon=${./assets/icons}/${binName}.svg
-            install -Dm644 "$icon" "$out/share/icons/hicolor/scalable/apps/${binName}.svg"
-            for size in 16 32 128 256; do
-              target="$out/share/icons/hicolor/''${size}x''${size}/apps"
-              mkdir -p "$target"
-              rsvg-convert --width "$size" --height "$size" "$icon" \
-                --output "$target/${binName}.png"
-            done
-            install -Dm644 ${./assets/icons/README.md} "$out/share/doc/${binName}/icons/README.md"
-            install -Dm644 ${./assets/icons/LICENSE-Phosphor} "$out/share/doc/${binName}/icons/LICENSE-Phosphor"
-          '';
-
-        mkWrappedGuiOverride = {
-          name,
-          binName ? name,
-          buildInputs ? guiBuildInputs,
-          runtimeLibs ? waylandRuntimeLibs,
-          wrapArgs ? [],
-          extraAttrs ? {},
-          extraPostInstall ? "",
-          desktopEntry ? null,
-        }: let
-          desktopItem = pkgs.makeDesktopItem ({
-              name = binName;
-              exec = binName;
-              icon = binName;
-              terminal = false;
-            }
-            // desktopEntry);
-          applicationIcon = mkApplicationIcon binName;
-          wrapperArgs =
-            [
-              "--prefix"
-              "LD_LIBRARY_PATH"
-              ":"
-              (lib.makeLibraryPath runtimeLibs)
-              "--set"
-              "XKB_CONFIG_ROOT"
-              "${pkgs.xkeyboard_config}/share/X11/xkb"
-            ]
-            ++ wrapArgs;
-          wrapperArgLines = lib.concatMapStringsSep "\n" (arg: "  ${lib.escapeShellArg arg}") wrapperArgs;
-        in
-          mkOverride {
-            inherit name;
-
-            overrideAttrs = drv:
-              {
-                nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.makeWrapper] drv;
-                buildInputs = appendList "buildInputs" buildInputs drv;
-
-                postInstall = appendScript "postInstall" ("makeWrapperArgs=(\n${wrapperArgLines}\n)\nwrapProgram $bin/bin/${binName} \"\${makeWrapperArgs[@]}\"\n"
-                  + lib.optionalString (desktopEntry != null) ''
-                    mkdir -p "$bin/share/applications"
-                    cp ${desktopItem}/share/applications/*.desktop "$bin/share/applications/"
-                    cp -r ${applicationIcon}/share/icons "$bin/share/"
-                    cp -r ${applicationIcon}/share/doc "$bin/share/"
-                  ''
-                  + extraPostInstall)
-                drv;
-              }
-              // lib.optionalAttrs (desktopEntry != null) {
-                # Keep icon attribution in the executable output shipped by the bundle.
-                outputDoc = "bin";
-              }
-              // extraAttrs;
-          };
-
-        workspaceSrc = pkgs.lib.fileset.toSource {
-          root = ./.;
-          fileset = pkgs.lib.fileset.unions [
-            ./Cargo.toml
-            ./Cargo.lock
-            ./crates
-            ./assets
-          ];
-        };
-
-        # Direct local-path dependencies for each workspace member. cargo2nix
-        # links these in via prebuilt `--extern` artifacts rather than by
-        # reading sibling crates off disk, so a member's `src` only needs to
-        # contain its own directory plus the directories of crates listed
-        # here (transitively) - not the whole workspace. Keeping this table
-        # scoped lets a change in one crate avoid invalidating `src` (and
-        # thus triggering a rebuild) for unrelated crates.
-        localCrateDeps = {
-          bar = ["config" "daemon-common" "log" "neo-widgets" "utilities"];
-          cli = ["daemon-common" "launcher-common"];
-          config = ["config-macros" "config-traits"];
-          "config-macros" = [];
-          "config-traits" = [];
-          daemon = ["config" "daemon-common" "log" "secret-store"];
-          "daemon-common" = [];
-          "file-manager" = ["config" "log" "neo-widgets" "utilities"];
-          indexer = ["config" "indexer-common" "log"];
-          "indexer-common" = [];
-          launcher = ["config" "indexer-common" "launcher-common" "log" "neo-widgets" "utilities"];
-          "launcher-common" = [];
-          lockscreen = ["neo-widgets"];
-          log = [];
-          logout = ["log" "neo-widgets"];
-          "neo-widgets" = ["config" "daemon-common" "log"];
-          "polkit-agent" = ["log" "neo-widgets"];
-          "secret-store" = [];
-          settings = ["config" "daemon-common" "log" "neo-widgets"];
-          utilities = [];
-        };
-
-        localCrateClosure = name: let
-          go = seen: n:
-            if builtins.elem n seen
-            then seen
-            else lib.foldl' go (seen ++ [n]) (localCrateDeps.${n} or []);
-        in
-          go [] name;
-
-        mkLocalCrateSrc = name: extraPaths:
-          pkgs.lib.fileset.toSource {
+        # Separate workspace in crates/netmon-ebpf, built for bpfel-unknown-none
+        # (target settings in its .cargo/config.toml). bpf-linker's LLVM must be
+        # able to read the nightly's bitcode: keep their LLVM majors in step
+        # when bumping the nightly (`rustc -vV`).
+        netmonBpf = bpfCraneLib.buildPackage {
+          pname = "netmon-ebpf";
+          inherit ((lib.importTOML ./Cargo.toml).workspace.package) version;
+          src = lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions (
-              [./Cargo.toml ./Cargo.lock]
-              ++ map (dir: ./crates + "/${dir}") (localCrateClosure name)
-              ++ extraPaths
-            );
-          };
-
-        # `registry = "unknown"` is required in the matcher: several of
-        # these names (e.g. "log") also exist as crates.io dependencies
-        # elsewhere in the graph, and only local workspace members use the
-        # "unknown" registry.
-        localCrateSrcOverrides =
-          map (
-            name:
-              mkOverride {
-                inherit name;
-                registry = "unknown";
-                overrideAttrs = _drv: {
-                  src = mkLocalCrateSrc name (lib.optionals (name == "bar") [./assets]);
-                };
-              }
-          ) (builtins.attrNames localCrateDeps);
-
-        rustPkgs = pkgs.rustBuilder.makePackageSet {
-          packageFun = args:
-            (import ./Cargo.nix) (
-              args
-              // {
-                rustLib = args.rustLib // {inherit (rustLib) fetchCratesIo;};
-              }
-            );
-
-          inherit rustToolchain workspaceSrc;
-
-          packageOverrides = pkgs:
-            pkgs.rustBuilder.overrides.all
-            ++ localCrateSrcOverrides
-            ++ [
-              (mkOverride {
-                registry = "unknown";
-
-                overrideArgs = old: {
-                  profile =
-                    if old.profile == null
-                    then null
-                    else old.profile // {lto = false;};
-                };
-
-                overrideAttrs = drv: {
-                  postPatch =
-                    (drv.postPatch or "")
-                    + ''
-                      substituteInPlace Cargo.toml \
-                        --replace 'lto = true' 'lto = false'
-                    '';
-                };
-              })
-              (mkOverride {
-                registry = "git+https://github.com/IcyTv/mprizzle";
-                name = "mprizzle";
-
-                overrideArgs = old: {
-                  profile =
-                    if old.profile == null
-                    then null
-                    else old.profile // {lto = false;};
-                };
-              })
-              (mkOverride {
-                name = "smithay-client-toolkit";
-                overrideAttrs = drv: {
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.pkg-config] drv;
-                  buildInputs = appendList "buildInputs" [pkgs.libxkbcommon] drv;
-                };
-              })
-              (mkOverride {
-                name = "libpulse-sys";
-
-                overrideAttrs = drv: {
-                  propagatedBuildInputs = appendList "propagatedBuildInputs" [pkgs.libpulseaudio] drv;
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.pkg-config] drv;
-                  postInstall =
-                    appendScript "postInstall" ''
-                      rm -f $out/lib/.link-flags
-                    ''
-                    drv;
-                };
-              })
-              (mkOverride {
-                name = "libspa-sys";
-
-                overrideAttrs = drv: {
-                  propagatedBuildInputs = appendList "propagatedBuildInputs" [pkgs.pipewire] drv;
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.pkg-config pkgs.rustPlatform.bindgenHook] drv;
-                };
-              })
-              (mkOverride {
-                name = "pipewire-sys";
-
-                overrideAttrs = drv: {
-                  propagatedBuildInputs = appendList "propagatedBuildInputs" [pkgs.pipewire] drv;
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.pkg-config pkgs.rustPlatform.bindgenHook] drv;
-                };
-              })
-              (mkOverride {
-                name = "libspa";
-
-                overrideAttrs = drv: {
-                  propagatedBuildInputs = appendList "propagatedBuildInputs" [pkgs.pipewire] drv;
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.pkg-config] drv;
-                };
-              })
-              (mkOverride {
-                name = "daemon";
-
-                overrideAttrs = drv: {
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.makeWrapper] drv;
-                  buildInputs = appendList "buildInputs" [pkgs.pipewire] drv;
-                  postInstall =
-                    appendScript "postInstall" ''
-                      wrapProgram $bin/bin/permafrostd \
-                        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [pkgs.pipewire]}
-                    ''
-                    drv;
-                };
-              })
-              (mkOverride {
-                registry = "git+https://github.com/iced-rs/winit.git";
-                name = "dpi";
-
-                overrideAttrs = drv: {
-                  postPatch = appendScript "postPatch" (cargoPatch "Cargo.toml" dpiWorkspaceMetadata) drv;
-                };
-              })
-              (mkOverride {
-                registry = "git+https://github.com/iced-rs/winit.git";
-                name = "winit";
-
-                overrideAttrs = drv: {
-                  postPatch =
-                    appendScript "postPatch" ''
-                      ${cargoPatch "Cargo.toml" winitWorkspaceMetadata}
-                      ${cargoPatch "dpi/Cargo.toml" dpiWorkspaceMetadata}
-                    ''
-                    drv;
-                };
-              })
-              (mkOverride {
-                registry = "git+https://github.com/IcyTv/iced";
-                name = "iced";
-
-                overrideAttrs = drv: {
-                  postPatch = appendScript "postPatch" (cargoPatch "Cargo.toml" (icedWorkspaceMetadata ++ icedOptionalDeps)) drv;
-                };
-              })
-              (mkOverride {
-                name = "libsystemd-sys";
-
-                overrideAttrs = drv: {
-                  propagatedBuildInputs = appendList "propagatedBuildInputs" [pkgs.systemd] drv;
-                  nativeBuildInputs = appendList "nativeBuildInputs" [pkgs.pkg-config] drv;
-                  postInstall =
-                    appendScript "postInstall" ''
-                      rm -f $out/lib/.link-flags
-                    ''
-                    drv;
-                };
-              })
-              (mkOverride {
-                registry = "unknown";
-
-                overrideAttrs = _drv: {
-                  PHOSPHOR_ICONS = "${phosphorIcons}";
-                };
-              })
-              (mkWrappedGuiOverride {
-                name = "bar";
-                binName = "polarbar";
-                buildInputs = guiBuildInputs ++ [pkgs.pipewire];
-                runtimeLibs = waylandRuntimeLibs ++ [pkgs.pipewire];
-                wrapArgs = [
-                  "--set"
-                  "SPA_PLUGIN_DIR"
-                  "${pkgs.pipewire}/lib/spa-0.2"
-                ];
-                extraAttrs = {
-                  SUBNIRI_ICEOUT_BIN = "${rustPkgs.workspace.logout {}}/bin/iceout";
-                  SUBNIRI_SNOWCONF_BIN = "${rustPkgs.workspace.settings {}}/bin/snowconf";
-                };
-              })
-              (mkWrappedGuiOverride {
-                name = "logout";
-                binName = "iceout";
-                desktopEntry = {
-                  desktopName = "Iceout";
-                  genericName = "Logout Menu";
-                  comment = "Log out, suspend, restart, or shut down";
-                  categories = ["System"];
-                };
-              })
-              (mkWrappedGuiOverride {
-                name = "lockscreen";
-                binName = "frostguard";
-                buildInputs = guiBuildInputs ++ [pkgs.pam];
-                runtimeLibs = waylandRuntimeLibs ++ [pkgs.pam];
-                extraAttrs.FROSTGUARD_PAM_VENDOR_DIR = "${pkgs.pam}/etc/pam.d";
-                extraPostInstall = ''
-                  install -Dm644 ${./crates/lockscreen/pam/frostguard} "$bin/share/pam.d/frostguard"
-                '';
-              })
-              (mkWrappedGuiOverride {
-                name = "settings";
-                binName = "snowconf";
-                desktopEntry = {
-                  desktopName = "Snowconf";
-                  genericName = "Subniri Settings";
-                  comment = "Configure the Subniri desktop";
-                  categories = ["Settings" "DesktopSettings"];
-                };
-              })
-              (mkWrappedGuiOverride {
-                name = "launcher";
-                binName = "avalaunch";
-                desktopEntry = {
-                  desktopName = "Avalaunch";
-                  genericName = "Application Launcher";
-                  comment = "Find and launch applications";
-                  categories = ["Utility"];
-                };
-              })
-              (mkWrappedGuiOverride {
-                name = "file-manager";
-                binName = "fileberg";
-                wrapArgs = lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name (toString value)]) filebergPreviewEnvironment);
-                desktopEntry = {
-                  desktopName = "Fileberg";
-                  genericName = "File Manager";
-                  comment = "Browse files and folders";
-                  exec = "fileberg %f";
-                  categories = ["System" "FileTools" "FileManager"];
-                  mimeTypes = ["inode/directory"];
-                };
-              })
-              (mkWrappedGuiOverride {
-                name = "polkit-agent";
-                binName = "thawth";
-              })
+            fileset = lib.fileset.unions [
+              ./Cargo.toml
+              ./crates/netmon-common
+              ./crates/netmon-ebpf
             ];
-        };
-
-        # Common arguments can be set here to avoid repeating them later
-        # Note: changes here will rebuild all dependency crates
-        commonArgs = {
+          };
+          cargoToml = ./crates/netmon-ebpf/Cargo.toml;
+          cargoLock = ./crates/netmon-ebpf/Cargo.lock;
+          postUnpack = ''
+            cd "$sourceRoot/crates/netmon-ebpf"
+            sourceRoot="."
+          '';
+          cargoVendorDir = bpfCraneLib.vendorMultipleCargoDeps {
+            cargoLockList = [
+              ./crates/netmon-ebpf/Cargo.lock
+              "${mkBpfToolchain pkgs}/lib/rustlib/src/rust/library/Cargo.lock"
+            ];
+          };
+          cargoArtifacts = null;
           strictDeps = true;
-          RUSTFLAGS = "-C link-arg=-fuse-ld=lld";
-
-          buildInputs = with pkgs; [
-            fontconfig
-            wayland
-            libxkbcommon
-            dbus
-            pam
-            systemd
-            vulkan-headers
-            pipewire
-            libpulseaudio
-          ];
-          LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-
-          nativeBuildInputs = with pkgs; [
-            pkg-config
-            rustPlatform.bindgenHook
-            rustToolchain
-          ];
+          doCheck = false;
+          doInstallCargoArtifacts = false;
+          nativeBuildInputs = [pkgs.bpf-linker];
+          # The object is a relocatable ELF, not an executable crane would pick up.
+          installPhaseCommand = ''
+            install -Dm644 target/bpfel-unknown-none/release/netmon-ebpf "$out/netmon.bpf.o"
+          '';
         };
 
         phosphorIcons = pkgs.stdenv.mkDerivation {
@@ -674,78 +148,350 @@
           FILEBERG_FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
         };
 
-        workspacePackageList = [
+        waylandRuntimeLibs = with pkgs; [wayland libxkbcommon vulkan-loader];
+
+        guiWrapArgs = runtimeLibs: [
+          "--prefix"
+          "LD_LIBRARY_PATH"
+          ":"
+          (lib.makeLibraryPath (waylandRuntimeLibs ++ runtimeLibs))
+          "--set"
+          "XKB_CONFIG_ROOT"
+          "${pkgs.xkeyboard_config}/share/X11/xkb"
+        ];
+
+        # Shipped programs, each built as its own derivation from Cargo package
+        # `package`. `wrapArgs` are applied in a thin wrapper derivation on top,
+        # `buildEnv` is set for the compile, and `extraSources` lists files
+        # outside the program's crate closure that the compile reads.
+        programs = [
           {
             name = "subniri-cli";
-            package = rustPkgs.workspace.cli {};
+            package = "cli";
+            bin = "subniri";
           }
           {
             name = "polarbar";
-            package = rustPkgs.workspace.bar {};
+            package = "bar";
+            bin = "polarbar";
+            extraSources = [./assets];
+            # Runtime, not compile-time, paths: polarbar is not rebuilt when
+            # iceout or snowconf change.
+            wrapArgs =
+              guiWrapArgs [pkgs.pipewire]
+              ++ [
+                "--set"
+                "SPA_PLUGIN_DIR"
+                "${pkgs.pipewire}/lib/spa-0.2"
+                "--set"
+                "SUBNIRI_ICEOUT_BIN"
+                "${workspacePackages.iceout}/bin/iceout"
+                "--set"
+                "SUBNIRI_SNOWCONF_BIN"
+                "${workspacePackages.snowconf}/bin/snowconf"
+              ];
           }
           {
             name = "permafrostd";
-            package = rustPkgs.workspace.daemon {};
+            package = "daemon";
+            bin = "permafrostd";
+            wrapArgs = ["--prefix" "LD_LIBRARY_PATH" ":" (lib.makeLibraryPath [pkgs.pipewire])];
           }
           {
             name = "avalaunch";
-            package = rustPkgs.workspace.launcher {};
+            package = "launcher";
+            bin = "avalaunch";
+            wrapArgs = guiWrapArgs [];
+            desktopEntry = {
+              desktopName = "Avalaunch";
+              genericName = "Application Launcher";
+              comment = "Find and launch applications";
+              categories = ["Utility"];
+            };
           }
           {
             name = "iceout";
-            package = rustPkgs.workspace.logout {};
+            package = "logout";
+            bin = "iceout";
+            wrapArgs = guiWrapArgs [];
+            desktopEntry = {
+              desktopName = "Iceout";
+              genericName = "Logout Menu";
+              comment = "Log out, suspend, restart, or shut down";
+              categories = ["System"];
+            };
           }
           {
             name = "frostguard";
-            package = rustPkgs.workspace.lockscreen {};
+            package = "lockscreen";
+            bin = "frostguard";
+            buildEnv.FROSTGUARD_PAM_VENDOR_DIR = "${pkgs.pam}/etc/pam.d";
+            wrapArgs = guiWrapArgs [pkgs.pam];
+            extraInstall = ''
+              install -Dm644 ${./crates/lockscreen/pam/frostguard} "$out/share/pam.d/frostguard"
+            '';
           }
           {
             name = "snowconf";
-            package = rustPkgs.workspace.settings {};
+            package = "settings";
+            bin = "snowconf";
+            wrapArgs = guiWrapArgs [];
+            desktopEntry = {
+              desktopName = "Snowconf";
+              genericName = "Subniri Settings";
+              comment = "Configure the Subniri desktop";
+              categories = ["Settings" "DesktopSettings"];
+            };
           }
           {
             name = "fileberg";
-            package = rustPkgs.workspace.file-manager {};
+            package = "file-manager";
+            bin = "fileberg";
+            wrapArgs =
+              guiWrapArgs []
+              ++ lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name (toString value)]) filebergPreviewEnvironment);
+            desktopEntry = {
+              desktopName = "Fileberg";
+              genericName = "File Manager";
+              comment = "Browse files and folders";
+              exec = "fileberg %f";
+              categories = ["System" "FileTools" "FileManager"];
+              mimeTypes = ["inode/directory"];
+            };
           }
           {
             name = "icepickd";
-            package = rustPkgs.workspace.indexer {};
+            package = "indexer";
+            bin = "icepickd";
           }
           {
             name = "thawth";
-            package = rustPkgs.workspace.polkit-agent {};
+            package = "polkit-agent";
+            bin = "thawth";
+            wrapArgs = guiWrapArgs [];
+          }
+          {
+            # Privileged helper; only useful with services.subniri.netmon (NixOS).
+            name = "subniri-netmon";
+            package = "netmon";
+            bin = "subniri-netmon";
+            buildEnv.SUBNIRI_NETMON_BPF = "${netmonBpf}/netmon.bpf.o";
+            extraInstall = ''
+              install -Dm644 ${./crates/netmon/dbus/de.icytv.subniri.NetMon.conf} \
+                "$out/share/dbus-1/system.d/de.icytv.subniri.NetMon.conf"
+              install -Dm644 ${./crates/netmon/dbus/de.icytv.subniri.NetMon.service} \
+                "$out/share/dbus-1/system-services/de.icytv.subniri.NetMon.service"
+            '';
           }
         ];
 
-        workspacePackages =
-          builtins.listToAttrs
-          (map ({
-            name,
-            package,
-          }:
-            lib.nameValuePair name package)
-          workspacePackageList);
-
-        rustDevshellToolchain = rustToolchain.override {
-          extensions = ["rustfmt" "rustc" "rust-analyzer" "cargo" "rust-src" "clippy"];
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./.cargo
+            ./Cargo.toml
+            ./Cargo.lock
+            ./crates
+            ./assets
+          ];
         };
+
+        # The workspace with every crate replaced by a stub; depends only on
+        # the manifests, so source edits keep the dependency build cached.
+        dummySrc = craneLib.mkDummySrc {inherit src;};
+
+        # Workspace-local dependency graph, read from the manifests: crate
+        # directory name -> directory names of its path dependencies.
+        rootManifest = lib.importTOML ./Cargo.toml;
+        workspaceDepPaths = lib.mapAttrs (_: d: d.path or null) (lib.filterAttrs (_: builtins.isAttrs) rootManifest.workspace.dependencies);
+        localCrateDeps = dir: let
+          manifest = lib.importTOML (./crates + "/${dir}/Cargo.toml");
+          depTables = t: [(t.dependencies or {}) (t.build-dependencies or {})];
+          tables = depTables manifest ++ lib.concatMap depTables (builtins.attrValues (manifest.target or {}));
+          depPath = name: d:
+            if !builtins.isAttrs d
+            then null
+            else if d.workspace or false
+            then workspaceDepPaths.${name} or null
+            else d.path or null;
+        in
+          lib.unique (lib.concatMap (t: map baseNameOf (lib.filter (p: p != null) (lib.mapAttrsToList depPath t))) tables);
+        localCrateClosure = root: let
+          go = seen: n:
+            if builtins.elem n seen
+            then seen
+            else lib.foldl' go (seen ++ [n]) (localCrateDeps n);
+        in
+          go [] root;
+
+        # The dummy workspace with real sources only for the program's crate
+        # closure, so edits elsewhere leave this program's derivation alone.
+        mkProgramSrc = p:
+          pkgs.runCommand "${p.name}-src" {} (''
+              cp -r --no-preserve=mode ${dummySrc} "$out"
+              cp ${./Cargo.toml} "$out/Cargo.toml"
+              cp ${./Cargo.lock} "$out/Cargo.lock"
+              rm -rf "$out/.cargo" && cp -r --no-preserve=mode ${./.cargo} "$out/.cargo"
+            ''
+            + lib.concatMapStrings (crate: ''
+              rm -rf "$out/crates/${crate}"
+              cp -r --no-preserve=mode ${./crates + "/${crate}"} "$out/crates/${crate}"
+            '') (localCrateClosure p.package)
+            + lib.concatMapStrings (path: let
+              rel = lib.removePrefix (toString ./. + "/") (toString path);
+            in ''
+              mkdir -p "$out/$(dirname ${rel})"
+              rm -rf "$out/${rel}"
+              cp -r --no-preserve=mode ${path} "$out/${rel}"
+            '') (p.extraSources or []));
+
+        commonArgs = {
+          inherit src;
+          pname = "subniri";
+          inherit ((lib.importTOML ./Cargo.toml).workspace.package) version;
+          strictDeps = true;
+          doCheck = false;
+
+          # rust-bindgen-hook copies NIX_CFLAGS_COMPILE into
+          # BINDGEN_EXTRA_CLANG_ARGS, including a -frandom-seed derived from
+          # $out. bindgen reruns when that variable changes, which would rebuild
+          # it and every *-sys crate using it on top of cargoArtifacts.
+          preConfigure = ''
+            BINDGEN_EXTRA_CLANG_ARGS=$(sed -E 's/ -frandom-seed=[^ ]+//g' <<<"$BINDGEN_EXTRA_CLANG_ARGS")
+          '';
+
+          # Dependency artifacts and the final build must use the same package
+          # selection, otherwise feature unification differs and deps rebuild.
+          cargoExtraArgs = "--locked --workspace";
+
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            rustPlatform.bindgenHook
+          ];
+
+          buildInputs = with pkgs; [
+            fontconfig
+            wayland
+            libxkbcommon
+            dbus
+            pam
+            systemd
+            vulkan-headers
+            pipewire
+            libpulseaudio
+          ];
+        };
+
+        cargoArtifacts = craneLib.buildDepsOnly (commonArgs
+          // {
+            inherit dummySrc;
+            # The workspace build only runs `cargo build`; skip crane's extra
+            # `cargo check --all-targets` pass over the dependencies.
+            cargoCheckCommand = "true";
+          });
+
+        programBuilds = builtins.listToAttrs (map (p:
+          lib.nameValuePair p.name (craneLib.buildPackage (commonArgs
+            // {
+              inherit cargoArtifacts;
+              pname = p.name;
+              src = mkProgramSrc p;
+              cargoExtraArgs = "--locked -p ${p.package}";
+              doInstallCargoArtifacts = false;
+              PHOSPHOR_ICONS = "${phosphorIcons}";
+            }
+            // (p.buildEnv or {}))))
+        programs);
+
+        mkApplicationIcon = binName:
+          pkgs.runCommand "${binName}-icons" {
+            nativeBuildInputs = [pkgs.buildPackages.librsvg];
+          } ''
+            icon=${./assets/icons}/${binName}.svg
+            install -Dm644 "$icon" "$out/share/icons/hicolor/scalable/apps/${binName}.svg"
+            for size in 16 32 128 256; do
+              target="$out/share/icons/hicolor/''${size}x''${size}/apps"
+              mkdir -p "$target"
+              rsvg-convert --width "$size" --height "$size" "$icon" \
+                --output "$target/${binName}.png"
+            done
+            install -Dm644 ${./assets/icons/README.md} "$out/share/doc/${binName}/icons/README.md"
+            install -Dm644 ${./assets/icons/LICENSE-Phosphor} "$out/share/doc/${binName}/icons/LICENSE-Phosphor"
+          '';
+
+        mkProgram = {
+          name,
+          bin,
+          desktopEntry ? null,
+          extraInstall ? "",
+          wrapArgs ? null,
+          ...
+        }: let
+          desktopItem = pkgs.makeDesktopItem ({
+              name = bin;
+              exec = bin;
+              icon = bin;
+              terminal = false;
+            }
+            // desktopEntry);
+          applicationIcon = mkApplicationIcon bin;
+        in
+          pkgs.runCommand name {
+            nativeBuildInputs = [pkgs.makeWrapper];
+            meta.mainProgram = bin;
+            # The C runtime this program loads first. A system graphics driver
+            # dlopen()ed into it must not need newer glibc/libgcc_s symbols;
+            # the Home Manager module asserts on this before switching.
+            passthru.subniriRuntime = {
+              glibc = pkgs.stdenv.cc.libc.version;
+              gcc = pkgs.stdenv.cc.cc.version;
+            };
+          } (''
+              mkdir -p "$out/bin"
+            ''
+            + (
+              if wrapArgs == null
+              then ''
+                ln -s ${programBuilds.${name}}/bin/${bin} "$out/bin/${bin}"
+              ''
+              else ''
+                makeWrapper ${programBuilds.${name}}/bin/${bin} "$out/bin/${bin}" \
+                  --inherit-argv0 ${lib.escapeShellArgs wrapArgs}
+              ''
+            )
+            + lib.optionalString (desktopEntry != null) ''
+              mkdir -p "$out/share/applications"
+              cp ${desktopItem}/share/applications/*.desktop "$out/share/applications/"
+              cp -r ${applicationIcon}/share/icons "$out/share/"
+              cp -r ${applicationIcon}/share/doc "$out/share/"
+            ''
+            + extraInstall);
+
+        workspacePackages = builtins.listToAttrs (map (p: lib.nameValuePair p.name (mkProgram p)) programs);
       in {
         packages =
           workspacePackages
           // {
             default = pkgs.symlinkJoin {
               name = "subniri";
-
-              paths = map ({package, ...}: package) workspacePackageList;
+              paths = builtins.attrValues workspacePackages;
             };
           };
+
+        checks = {
+          inherit netmonBpf;
+          # Build-time only, so it is not in any package's runtime closure;
+          # exposed so scripts/cachix-push.sh can push the dependency cache.
+          workspaceDeps = cargoArtifacts;
+          netmon-vm = import ./nix/tests/netmon-vm.nix {inherit pkgs self;};
+        };
 
         apps = {
         };
 
         devShells.default = pkgs.mkShell (filebergPreviewEnvironment
           // {
-            inherit (commonArgs) RUSTFLAGS;
+            RUSTFLAGS = "-C link-arg=-fuse-ld=lld";
 
             LD_LIBRARY_PATH = lib.makeLibraryPath (with pkgs; [
               wayland
@@ -760,12 +506,17 @@
 
             SUBNIRI_LOG_BACKEND = "console";
 
-            # Extra inputs can be added here; cargo and rustc are provided by default.
+            # Output of scripts/build-netmon-bpf.sh, embedded by crates/netmon.
+            shellHook = ''
+              export SUBNIRI_NETMON_BPF="$PWD/crates/netmon-ebpf/target/bpfel-unknown-none/release/netmon-ebpf"
+            '';
+
             packages =
               commonArgs.buildInputs
               ++ commonArgs.nativeBuildInputs
               ++ (with pkgs; [
-                rustDevshellToolchain
+                rustToolchain
+                bpf-linker
                 cargo-hakari
                 cargo-expand
                 cargo-machete
@@ -774,12 +525,11 @@
                 python314
                 libGL
                 cachix
-                cargo2nix.packages.${system}.cargo2nix
                 (nvim.lib.makeNeovimWithLanguages {
                   inherit pkgs system;
                   languages.rust = {
                     enable = true;
-                    toolchain = rustDevshellToolchain;
+                    toolchain = rustToolchain;
                   };
                 })
               ]);

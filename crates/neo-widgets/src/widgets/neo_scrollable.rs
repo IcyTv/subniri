@@ -1,10 +1,11 @@
 use std::{
+	ops::Range,
 	rc::Rc,
 	time::{Duration, Instant},
 };
 
 use iced::{
-	Color, Element, Event, Length, Padding, Rectangle, Size, Vector,
+	Color, Element, Event, Length, Padding, Point, Rectangle, Size, Vector,
 	advanced::{
 		Layout, Shell, Widget, layout, mouse, renderer,
 		widget::{self, Tree, operation, tree},
@@ -25,8 +26,68 @@ pub fn neo_scrollable<'a, Message, Theme, Renderer>(
 	NeoScrollable::new(content)
 }
 
+/// A [`NeoScrollable`] that only builds, lays out and draws the rows that are
+/// currently visible (plus a few rows of overscan).
+///
+/// All rows must have the same `row_height`. `view` is called lazily with the
+/// index of each row that needs to be materialized, so it should be cheap and
+/// must not assume any particular call order.
+///
+/// Note: with an unbounded height (e.g. nested inside another scrollable with
+/// `Length::Shrink`) every row is visible, so nothing is saved.
+pub fn neo_virtual_list<'a, Message, Theme, Renderer>(
+	count: usize, row_height: f32,
+	view: impl Fn(usize) -> Element<'a, Message, Theme, Renderer> + 'a,
+) -> NeoScrollable<'a, Message, Theme, Renderer> {
+	NeoScrollable::with_content(Content::Virtual(VirtualContent {
+		count,
+		row_height,
+		overscan: 8,
+		view: Box::new(view),
+		rows: Vec::new(),
+	}))
+}
+
+enum Content<'a, Message, Theme, Renderer> {
+	Single(Element<'a, Message, Theme, Renderer>),
+	Virtual(VirtualContent<'a, Message, Theme, Renderer>),
+}
+
+struct VirtualContent<'a, Message, Theme, Renderer> {
+	count: usize,
+	row_height: f32,
+	overscan: usize,
+	view: Box<dyn Fn(usize) -> Element<'a, Message, Theme, Renderer> + 'a>,
+	/// Materialized rows, in order. Covers `State::rows` and is parallel to
+	/// `tree.children`.
+	rows: Vec<Element<'a, Message, Theme, Renderer>>,
+}
+
+impl<Message, Theme, Renderer> VirtualContent<'_, Message, Theme, Renderer> {
+	fn content_height(&self) -> f32 {
+		self.count as f32 * self.row_height
+	}
+
+	fn visible_range(&self, scroll_y: f32, viewport_height: f32, overscan: usize) -> Range<usize> {
+		if self.count == 0 || self.row_height <= 0.0 {
+			return 0..0;
+		}
+
+		let max_scroll = (self.content_height() - viewport_height).max(0.0);
+		let scroll_y = scroll_y.clamp(0.0, max_scroll);
+
+		// `as usize` saturates, so an infinite viewport simply covers everything.
+		let first = ((scroll_y / self.row_height).floor() as usize).saturating_sub(overscan);
+		let last = (((scroll_y + viewport_height) / self.row_height).ceil() as usize)
+			.saturating_add(overscan)
+			.min(self.count);
+
+		first.min(last)..last
+	}
+}
+
 pub struct NeoScrollable<'a, Message, Theme, Renderer> {
-	content: Element<'a, Message, Theme, Renderer>,
+	content: Content<'a, Message, Theme, Renderer>,
 	id: Id,
 	width: Length,
 	height: Length,
@@ -42,8 +103,12 @@ pub struct NeoScrollable<'a, Message, Theme, Renderer> {
 
 impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 	pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
+		Self::with_content(Content::Single(content.into()))
+	}
+
+	fn with_content(content: Content<'a, Message, Theme, Renderer>) -> Self {
 		Self {
-			content: content.into(),
+			content,
 			id: Id::unique(),
 			width: Length::Fill,
 			height: Length::Fill,
@@ -180,6 +245,21 @@ impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 		self
 	}
 
+	/// Number of extra rows materialized above and below the viewport of a
+	/// [`neo_virtual_list`]. Has no effect on a regular scrollable.
+	pub fn overscan(mut self, rows: usize) -> Self {
+		if let Content::Virtual(virt) = &mut self.content {
+			virt.overscan = rows;
+		}
+		self
+	}
+
+	/// Horizontal space taken up by the scrollbar (including spacing), e.g. to
+	/// align a header above the scrollable with its content.
+	pub fn gutter_width(&self) -> f32 {
+		self.scrollbar_width() + self.spacing
+	}
+
 	fn scrollbar_width(&self) -> f32 {
 		let handle_width = self.track_width + 8.0;
 
@@ -191,7 +271,7 @@ impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 			top: 0.0,
 			bottom: 0.0,
 			left: 0.0,
-			right: self.scrollbar_width() + self.spacing,
+			right: self.gutter_width(),
 		})
 	}
 
@@ -241,6 +321,54 @@ impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 			handle_bounds,
 			handle_travel,
 			max_scroll_y,
+		}
+	}
+
+	/// Calls `f` for every materialized child together with its tree and layout.
+	fn for_each_child<'b>(
+		&'b self, children: &'b [Tree], layout: Layout<'b>,
+		mut f: impl FnMut(&'b Element<'a, Message, Theme, Renderer>, &'b Tree, Layout<'b>),
+	) {
+		match &self.content {
+			Content::Single(content) => {
+				if let Some(tree) = children.first() {
+					f(content, tree, layout.child(0));
+				}
+			}
+			Content::Virtual(virt) => {
+				for ((row, tree), layout) in virt
+					.rows
+					.iter()
+					.zip(children)
+					.zip(layout.child(0).children())
+				{
+					f(row, tree, layout);
+				}
+			}
+		}
+	}
+
+	/// Mutable version of [`Self::for_each_child`].
+	fn for_each_child_mut(
+		&mut self, children: &mut [Tree], layout: Layout<'_>,
+		mut f: impl FnMut(&mut Element<'a, Message, Theme, Renderer>, &mut Tree, Layout<'_>),
+	) {
+		match &mut self.content {
+			Content::Single(content) => {
+				if let Some(tree) = children.first_mut() {
+					f(content, tree, layout.child(0));
+				}
+			}
+			Content::Virtual(virt) => {
+				for ((row, tree), layout) in virt
+					.rows
+					.iter_mut()
+					.zip(children)
+					.zip(layout.child(0).children())
+				{
+					f(row, tree, layout);
+				}
+			}
 		}
 	}
 }
@@ -310,6 +438,8 @@ struct State {
 	interaction: ScrollbarInteraction,
 	handle_hovered: bool,
 	handle_clicked: bool,
+	/// Row indices materialized by a virtual list, parallel to `tree.children`.
+	rows: Range<usize>,
 }
 
 impl State {
@@ -440,7 +570,15 @@ where
 	}
 
 	fn diff(&mut self, tree: &mut Tree) {
-		tree.diff_children(std::slice::from_mut(&mut self.content));
+		match &mut self.content {
+			Content::Single(content) => {
+				tree.state.downcast_mut::<State>().rows = 0..0;
+				tree.diff_children(std::slice::from_mut(content));
+			}
+			// Rows depend on the scroll position and viewport size, so they are
+			// materialized and diffed in `layout` instead.
+			Content::Virtual(_) => {}
+		}
 	}
 
 	fn state(&self) -> tree::State {
@@ -459,40 +597,110 @@ where
 		operation.scrollable(Some(&self.id), bounds, content_bounds, translation, state);
 
 		operation.traverse(&mut |operation| {
-			#[allow(clippy::indexing_slicing)]
-			self.content.as_widget_mut().operate(
-				&mut tree.children[0],
-				layout.child(0),
-				renderer,
-				operation,
-			);
+			self.for_each_child_mut(&mut tree.children, layout, |child, tree, layout| {
+				child
+					.as_widget_mut()
+					.operate(tree, layout, renderer, operation);
+			});
 		});
 	}
 
 	fn layout(
 		&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits,
 	) -> layout::Node {
-		let scrollbar_width = self.scrollbar_width();
+		let gutter = self.gutter_width();
 
-		layout::padded(
-			limits,
+		let virt = match &mut self.content {
+			Content::Single(content) => {
+				return layout::padded(
+					limits,
+					self.width,
+					self.height,
+					Padding {
+						right: gutter,
+						..Padding::ZERO
+					},
+					|limits| {
+						let child_limits = layout::Limits::with_compression(
+							limits.min(),
+							Size::new(limits.max().width, f32::INFINITY),
+							Size::new(false, true),
+						);
+
+						#[allow(clippy::indexing_slicing)]
+						content.as_widget_mut().layout(
+							&mut tree.children[0],
+							renderer,
+							&child_limits,
+						)
+					},
+				);
+			}
+			Content::Virtual(virt) => virt,
+		};
+
+		let limits = limits.width(self.width).height(self.height);
+		let content_height = virt.content_height();
+		let size = limits.resolve(
 			self.width,
 			self.height,
-			Padding {
-				right: scrollbar_width + self.spacing,
-				..Padding::ZERO
-			},
-			|limits| {
-				let child_limits = layout::Limits::with_compression(
-					limits.min(),
-					Size::new(limits.max().width, f32::INFINITY),
-					Size::new(false, true),
-				);
+			Size::new(limits.max().width, content_height),
+		);
+		let viewport_width = (size.width - gutter).max(0.0);
 
-				self.content
-					.as_widget_mut()
-					.layout(&mut tree.children[0], renderer, &child_limits)
-			},
+		let state = tree.state.downcast_mut::<State>();
+		let range = virt.visible_range(state.current.y, size.height, virt.overscan);
+
+		// Reuse the trees of rows that stay materialized so their widget state
+		// (text caches, hover state, ...) survives scrolling.
+		let mut old_trees: Vec<Option<Tree>> = std::mem::take(&mut tree.children)
+			.into_iter()
+			.map(Some)
+			.collect();
+		let old_range = if old_trees.len() == state.rows.len() {
+			state.rows.clone()
+		} else {
+			0..0
+		};
+
+		virt.rows = range.clone().map(|index| (virt.view)(index)).collect();
+		tree.children = range
+			.clone()
+			.zip(virt.rows.iter_mut())
+			.map(|(index, row)| {
+				// `Tree::new` doesn't populate children, so always diff (which
+				// also replaces the tree if the widget type changed).
+				let mut tree = old_range
+					.contains(&index)
+					.then(|| old_trees.get_mut(index - old_range.start)?.take())
+					.flatten()
+					.unwrap_or_else(|| Tree::new(row.as_widget()));
+
+				tree.diff(row.as_widget_mut());
+				tree
+			})
+			.collect();
+		state.rows = range.clone();
+
+		let row_limits = layout::Limits::new(
+			Size::new(0.0, virt.row_height),
+			Size::new(viewport_width, virt.row_height),
+		);
+		let children = range
+			.zip(virt.rows.iter_mut().zip(tree.children.iter_mut()))
+			.map(|(index, (row, tree))| {
+				row.as_widget_mut()
+					.layout(tree, renderer, &row_limits)
+					.move_to(Point::new(0.0, index as f32 * virt.row_height))
+			})
+			.collect();
+
+		layout::Node::with_children(
+			size,
+			vec![layout::Node::with_children(
+				Size::new(viewport_width, content_height),
+				children,
+			)],
 		)
 	}
 
@@ -620,23 +828,38 @@ where
 			_ => (),
 		}
 
+		let current = state.current;
+		let built_rows = state.rows.clone();
+
 		if !handled {
 			let child_viewport = Rectangle {
-				x: bounds.x + state.current.x,
-				y: bounds.y + state.current.y,
+				x: bounds.x + current.x,
+				y: bounds.y + current.y,
 				..bounds
 			};
 
-			Widget::update(
-				self.content.as_widget_mut(),
-				&mut tree.children[0],
-				event,
-				layout.child(0),
-				cursor + state.current,
-				renderer,
-				shell,
-				&child_viewport,
-			);
+			self.for_each_child_mut(&mut tree.children, layout, |child, tree, layout| {
+				child.as_widget_mut().update(
+					tree,
+					event,
+					layout,
+					cursor + current,
+					renderer,
+					shell,
+					&child_viewport,
+				);
+			});
+		}
+
+		// Re-materialize rows once the visible ones are no longer all built.
+		if let Content::Virtual(virt) = &self.content {
+			let visible = virt.visible_range(current.y, bounds.height, 0);
+
+			if !visible.is_empty()
+				&& (visible.start < built_rows.start || visible.end > built_rows.end)
+			{
+				shell.invalidate_layout();
+			}
 		}
 	}
 
@@ -655,13 +878,17 @@ where
 		{
 			mouse::Interaction::Pointer
 		} else {
-			self.content.as_widget().mouse_interaction(
-				&tree.children[0],
-				layout.child(0),
-				cursor + state.current,
-				viewport,
-				renderer,
-			)
+			let mut interaction = mouse::Interaction::default();
+			self.for_each_child(&tree.children, layout, |child, tree, layout| {
+				interaction = interaction.max(child.as_widget().mouse_interaction(
+					tree,
+					layout,
+					cursor + state.current,
+					viewport,
+					renderer,
+				));
+			});
+			interaction
 		}
 	}
 
@@ -692,15 +919,13 @@ where
 
 		renderer.with_layer(content_bounds, |renderer| {
 			renderer.with_translation(-state.current, |renderer| {
-				self.content.as_widget().draw(
-					&tree.children[0],
-					renderer,
-					theme,
-					style,
-					layout.child(0),
-					cursor,
-					&viewport,
-				);
+				self.for_each_child(&tree.children, layout, |child, tree, layout| {
+					if layout.bounds().intersects(&viewport) {
+						child
+							.as_widget()
+							.draw(tree, renderer, theme, style, layout, cursor, &viewport);
+					}
+				});
 			});
 		});
 

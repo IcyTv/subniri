@@ -1,0 +1,26 @@
+[package]
+name = "task-manager"
+version.workspace = true
+authors.workspace = true
+description.workspace = true
+edition.workspace = true
+documentation.workspace = true
+
+[dependencies]
+daemon-common.workspace = true
+float-ord.workspace = true
+human_bytes = { version = "0.4.3", features = ["fast"] }
+iced.workspace = true
+# iced_plot = { git = "https://github.com/IcyTv/iced_plot", version = "0.5.0", features = [
+#   "canvas",
+# ] }
+log.workspace = true
+neo-widgets.workspace = true
+nix = { workspace = true, features = ["dir", "fs"] }
+procfs = "0.18.0"
+strum = { version = "0.28.0", features = ["derive"] }
+tokio.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

@@ -310,7 +310,12 @@ impl Lockscreen {
 				self.prompt = None;
 				self.status = "Authenticating…";
 
-				return run_attempt(self.account.clone(), Some(password), attempt, Origin::Submit);
+				return run_attempt(
+					self.account.clone(),
+					Some(password),
+					attempt,
+					Origin::Submit,
+				);
 			}
 			Message::Prompt(attempt, text) => {
 				if self.state.current_attempt() == Some(attempt) {
@@ -653,7 +658,8 @@ mod tests {
 					surfaces
 						.iter()
 						.filter(|id| focus.panel(**id, &surfaces))
-						.count() <= 1
+						.count()
+						<= 1
 				);
 			}
 

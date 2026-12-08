@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  osConfig ? null,
   ...
 }: let
   inherit (import ../kdl.nix {inherit lib;}) node plain leaf flag serialize;
@@ -224,22 +225,27 @@
         (plain "system_menu" (
           if settings.systemMenu.rows != null && settings.systemMenu.widgets != null
           then throw "subniri: use either systemMenu.rows or systemMenu.widgets, not both"
-          else (map (row:
-            plain "row" (map (
-                entry:
-                  if entry.gap != null && entry.widget != null
-                  then throw "subniri: a row entry cannot contain both widget and gap"
-                  else if entry.gap != null
-                  then leaf "gap" [{width = entry.gap;}]
-                  else if entry.widget != null
-                  then leaf "widget" ([entry.widget] ++ lib.optional (entry.width != 2) {width = entry.width;} ++ lib.optional (entry.height != 1) {height = entry.height;})
-                  else throw "subniri: row entries need either widget or gap"
-              )
-              row))
-          (if settings.systemMenu.rows == null then [] else settings.systemMenu.rows))
-          ++ lib.optionals (settings.systemMenu.widgets != null) [
-            (node "widgets" settings.systemMenu.widgets [])
-          ]
+          else
+            (map (row:
+                plain "row" (map (
+                    entry:
+                      if entry.gap != null && entry.widget != null
+                      then throw "subniri: a row entry cannot contain both widget and gap"
+                      else if entry.gap != null
+                      then leaf "gap" [{width = entry.gap;}]
+                      else if entry.widget != null
+                      then leaf "widget" ([entry.widget] ++ lib.optional (entry.width != 2) {width = entry.width;} ++ lib.optional (entry.height != 1) {height = entry.height;})
+                      else throw "subniri: row entries need either widget or gap"
+                  )
+                  row))
+              (
+                if settings.systemMenu.rows == null
+                then []
+                else settings.systemMenu.rows
+              ))
+            ++ lib.optionals (settings.systemMenu.widgets != null) [
+              (node "widgets" settings.systemMenu.widgets [])
+            ]
         ))
       ]
       ++ lib.optionals cfg.avalaunch.enable [
@@ -284,6 +290,55 @@
         ])
       ]
     );
+
+  # Subniri is built from its own pinned nixpkgs, but GPU drivers come from the
+  # system (/run/opengl-driver) and are dlopen()ed into the running program.
+  # glibc and libgcc_s are already loaded from Subniri's nixpkgs by then, so a
+  # driver built against newer ones fails to load and wgpu finds no adapter.
+  # Fail evaluation here instead of crash-looping after the switch.
+  graphicsDriver =
+    if osConfig != null && (osConfig.hardware.graphics.enable or false)
+    then osConfig.hardware.graphics.package
+    else pkgs.mesa;
+  driverRuntime = {
+    glibc = graphicsDriver.stdenv.cc.libc.version or null;
+    gcc = graphicsDriver.stdenv.cc.cc.version or null;
+  };
+  runtimeIncompatibilities = runtime:
+    lib.filter (l: driverRuntime.${l} != null && lib.versionOlder runtime.${l} driverRuntime.${l}) ["glibc" "gcc"];
+  # Components whose package (overridden packages without the passthru are
+  # skipped) loads an older C runtime than the driver needs.
+  incompatibleComponents = lib.filterAttrs (_: c: c.bad != []) (lib.mapAttrs (_: component: let
+      runtime = component.package.passthru.subniriRuntime or null;
+    in {
+      inherit runtime;
+      bad =
+        if runtime == null
+        then []
+        else runtimeIncompatibilities runtime;
+    })
+    enabledComponents);
+  describeRuntime = bad: versions: lib.concatMapStringsSep ", " (l: "${l} ${versions.${l}}") bad;
+  runtimeAssertions = [
+    {
+      assertion = incompatibleComponents == {};
+      message = let
+        sample = lib.head (lib.attrValues incompatibleComponents);
+      in ''
+        services.subniri: ${lib.concatStringsSep ", " (lib.attrNames incompatibleComponents)}
+        ${
+          if lib.length (lib.attrNames incompatibleComponents) == 1
+          then "is"
+          else "are"
+        } built against an older C runtime (${describeRuntime sample.bad sample.runtime})
+        than the system graphics driver ${graphicsDriver.name} (${describeRuntime sample.bad driverRuntime}).
+        The driver would fail to load and the GUI programs would crash on start.
+        Update the subniri input to a revision built on the same or a newer
+        nixpkgs release than the system, or build subniri with the system nixpkgs
+        (inputs.subniri.inputs.nixpkgs.follows = "nixpkgs"; no binary cache hits).
+      '';
+    }
+  ];
 
   nightlightSettingType = types.submodule {
     options = {
@@ -484,7 +539,10 @@ in {
 
         systemMenu.widgets = mkOption {
           type = types.nullOr (types.listOf types.str);
-          default = if cfg.settings.systemMenu.rows == null then ["battery"] else null;
+          default =
+            if cfg.settings.systemMenu.rows == null
+            then ["battery"]
+            else null;
           defaultText = lib.literalExpression ''if systemMenu.rows == null then ["battery"] else null'';
           description = "Legacy widget list, arranged in rows of two. Do not combine with systemMenu.rows. Home Assistant entity IDs are accepted. An explicit empty list keeps the menu empty.";
         };
@@ -644,49 +702,51 @@ in {
       "services.subniri.settings.spotify.clientId is deprecated and ignored; pair through snowconf."
       ++ lib.optional (cfg.settings.spotify.pollIntervalSeconds < 60)
       "Legacy Spotify recovery intervals below 60 seconds are clamped to 60.";
-    assertions = [
-      {
-        assertion = cfg.settings.systemMenu.rows == null || cfg.settings.systemMenu.widgets == null;
-        message = "services.subniri.settings.systemMenu: use either rows or the legacy widgets list, not both.";
-      }
-      {
-        assertion = cfg.config.target != cfg.config.overrideTarget;
-        message = "services.subniri.config.target and overrideTarget must be different paths.";
-      }
-      {
-        # Mirrors config::notifications::is_valid_sound_component, which is authoritative. This
-        # byte-oriented check cannot reject C1 control characters (U+0080 to U+009F).
-        assertion = let
-          theme = cfg.settings.notifications.soundTheme;
-        in
-          theme
-          == null
-          || (theme
-            != ""
-            && theme != "."
-            && theme != ".."
-            && !lib.hasInfix ".." theme
-            && builtins.stringLength theme <= 255
-            && builtins.match "[^[:cntrl:]/\\\\]*" theme != null);
-        message = "services.subniri.settings.notifications.soundTheme must be null or a non-empty theme name of at most 255 bytes without path separators, \"..\", or control characters.";
-      }
-      {
-        assertion = cfg.settings.nightlight.useLocation -> cfg.settings.nightlight.dawn == null;
-        message = "services.subniri.settings.nightlight.dawn must be null when useLocation is true.";
-      }
-      {
-        assertion = cfg.settings.nightlight.useLocation -> cfg.settings.nightlight.dusk == null;
-        message = "services.subniri.settings.nightlight.dusk must be null when useLocation is true.";
-      }
-      {
-        assertion = cfg.settings.nightlight.day.brightness >= 0.1 && cfg.settings.nightlight.day.brightness <= 1.0;
-        message = "services.subniri.settings.nightlight.day.brightness must be between 0.1 and 1.0.";
-      }
-      {
-        assertion = cfg.settings.nightlight.night.brightness >= 0.1 && cfg.settings.nightlight.night.brightness <= 1.0;
-        message = "services.subniri.settings.nightlight.night.brightness must be between 0.1 and 1.0.";
-      }
-    ];
+    assertions =
+      runtimeAssertions
+      ++ [
+        {
+          assertion = cfg.settings.systemMenu.rows == null || cfg.settings.systemMenu.widgets == null;
+          message = "services.subniri.settings.systemMenu: use either rows or the legacy widgets list, not both.";
+        }
+        {
+          assertion = cfg.config.target != cfg.config.overrideTarget;
+          message = "services.subniri.config.target and overrideTarget must be different paths.";
+        }
+        {
+          # Mirrors config::notifications::is_valid_sound_component, which is authoritative. This
+          # byte-oriented check cannot reject C1 control characters (U+0080 to U+009F).
+          assertion = let
+            theme = cfg.settings.notifications.soundTheme;
+          in
+            theme
+            == null
+            || (theme
+              != ""
+              && theme != "."
+              && theme != ".."
+              && !lib.hasInfix ".." theme
+              && builtins.stringLength theme <= 255
+              && builtins.match "[^[:cntrl:]/\\\\]*" theme != null);
+          message = "services.subniri.settings.notifications.soundTheme must be null or a non-empty theme name of at most 255 bytes without path separators, \"..\", or control characters.";
+        }
+        {
+          assertion = cfg.settings.nightlight.useLocation -> cfg.settings.nightlight.dawn == null;
+          message = "services.subniri.settings.nightlight.dawn must be null when useLocation is true.";
+        }
+        {
+          assertion = cfg.settings.nightlight.useLocation -> cfg.settings.nightlight.dusk == null;
+          message = "services.subniri.settings.nightlight.dusk must be null when useLocation is true.";
+        }
+        {
+          assertion = cfg.settings.nightlight.day.brightness >= 0.1 && cfg.settings.nightlight.day.brightness <= 1.0;
+          message = "services.subniri.settings.nightlight.day.brightness must be between 0.1 and 1.0.";
+        }
+        {
+          assertion = cfg.settings.nightlight.night.brightness >= 0.1 && cfg.settings.nightlight.night.brightness <= 1.0;
+          message = "services.subniri.settings.nightlight.night.brightness must be between 0.1 and 1.0.";
+        }
+      ];
 
     home.packages = map (component: component.package) (lib.attrValues enabledComponents);
 

@@ -31,7 +31,10 @@ impl PowerProfileService {
 		if !service
 			.connection
 			.object_server()
-			.at(POWER_PROFILE_OBJECT_PATH, PowerProfileServer(service.clone()))
+			.at(
+				POWER_PROFILE_OBJECT_PATH,
+				PowerProfileServer(service.clone()),
+			)
 			.await?
 		{
 			return Err(zbus::Error::Failure(
@@ -163,7 +166,9 @@ impl PowerProfile for PowerProfileService {
 		let failed = |error: zbus::Error| zbus::fdo::Error::Failed(error.to_string());
 
 		let connection = Connection::system().await.map_err(failed)?;
-		let bus = zbus::fdo::DBusProxy::new(&connection).await.map_err(failed)?;
+		let bus = zbus::fdo::DBusProxy::new(&connection)
+			.await
+			.map_err(failed)?;
 		// See observe(): GetNameOwner alone never activates a D-Bus-activated service.
 		let activation_name = POWER_PROFILES_SERVICE
 			.try_into()
@@ -174,9 +179,10 @@ impl PowerProfile for PowerProfileService {
 		let service_name = POWER_PROFILES_SERVICE
 			.try_into()
 			.map_err(|error: zbus::names::Error| zbus::fdo::Error::Failed(error.to_string()))?;
-		let owner = bus.get_name_owner(service_name).await.map_err(|_| {
-			zbus::fdo::Error::Failed("power-profiles-daemon is not running".into())
-		})?;
+		let owner = bus
+			.get_name_owner(service_name)
+			.await
+			.map_err(|_| zbus::fdo::Error::Failed("power-profiles-daemon is not running".into()))?;
 		let properties = zbus::fdo::PropertiesProxy::builder(&connection)
 			.destination(owner.as_str())
 			.map_err(failed)?
@@ -189,7 +195,9 @@ impl PowerProfile for PowerProfileService {
 			.set(
 				POWER_PROFILES_INTERFACE
 					.try_into()
-					.map_err(|error: zbus::names::Error| zbus::fdo::Error::Failed(error.to_string()))?,
+					.map_err(|error: zbus::names::Error| {
+						zbus::fdo::Error::Failed(error.to_string())
+					})?,
 				"ActiveProfile",
 				zbus::zvariant::Value::from(profile),
 			)
@@ -251,8 +259,11 @@ mod tests {
 
 	#[test]
 	fn power_profile_snapshot_reads_active_and_available_profiles() {
-		let state = snapshot(&values("balanced", &["power-saver", "balanced", "performance"]))
-			.unwrap();
+		let state = snapshot(&values(
+			"balanced",
+			&["power-saver", "balanced", "performance"],
+		))
+		.unwrap();
 		assert!(state.available);
 		assert_eq!(state.active, "balanced");
 		assert_eq!(

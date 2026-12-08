@@ -1,0 +1,6 @@
+# Activation is delegated to systemd; Exec is required by the format but unused.
+[D-BUS Service]
+Name=de.icytv.subniri.NetMon
+Exec=/run/current-system/sw/bin/false
+User=subniri-netmon
+SystemdService=subniri-netmon.service

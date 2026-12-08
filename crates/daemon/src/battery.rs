@@ -117,26 +117,28 @@ impl BatteryService {
 
 		// Health (EnergyFullDesign/ChargeCycles) is never carried by UPower's synthetic
 		// DisplayDevice; a lookup failure here must not take down the primary percentage feed.
-		let health_properties =
-			match find_health_device(connection, &owner, &root, &path).await {
-				Ok(Some(device)) => zbus::fdo::PropertiesProxy::builder(connection)
-					.destination(owner.clone())?
-					.path(device)?
-					.build()
-					.await
-					.ok(),
-				Ok(None) => None,
-				Err(error) => {
-					log::debug!("Battery health device lookup failed: {error}");
-					None
-				}
-			};
+		let health_properties = match find_health_device(connection, &owner, &root, &path).await {
+			Ok(Some(device)) => zbus::fdo::PropertiesProxy::builder(connection)
+				.destination(owner.clone())?
+				.path(device)?
+				.build()
+				.await
+				.ok(),
+			Ok(None) => None,
+			Err(error) => {
+				log::debug!("Battery health device lookup failed: {error}");
+				None
+			}
+		};
 
 		loop {
 			let values = properties.get_all(DEVICE_INTERFACE.try_into()?).await?;
 			let health = match &health_properties {
 				Some(health_properties) => {
-					match health_properties.get_all(DEVICE_INTERFACE.try_into()?).await {
+					match health_properties
+						.get_all(DEVICE_INTERFACE.try_into()?)
+						.await
+					{
 						Ok(values) => Some(values),
 						Err(error) => {
 							log::debug!("Battery health property refresh failed: {error}");
@@ -203,16 +205,13 @@ fn snapshot(
 	let energy_rate = optional_finite_f64(values, "EnergyRate");
 	let time_to_full = optional_u64(values, "TimeToFull");
 	let time_to_empty = optional_u64(values, "TimeToEmpty");
-	let (energy_full, energy_full_design, cycle_count) = health.map_or(
-		(0.0, 0.0, 0),
-		|health| {
-			(
-				optional_finite_f64(health, "EnergyFull"),
-				optional_finite_f64(health, "EnergyFullDesign"),
-				optional_cycle_count(health),
-			)
-		},
-	);
+	let (energy_full, energy_full_design, cycle_count) = health.map_or((0.0, 0.0, 0), |health| {
+		(
+			optional_finite_f64(health, "EnergyFull"),
+			optional_finite_f64(health, "EnergyFullDesign"),
+			optional_cycle_count(health),
+		)
+	});
 	Ok(BatteryState {
 		present: true,
 		percentage: percentage.clamp(0.0, 100.0),
@@ -528,7 +527,9 @@ mod tests {
 			}
 		);
 		assert_eq!(
-			snapshot(&values(true, 2, 120.0, 4), None).unwrap().percentage,
+			snapshot(&values(true, 2, 120.0, 4), None)
+				.unwrap()
+				.percentage,
 			100.0
 		);
 		assert!(snapshot(&values(true, 2, f64::NAN, 1), None).is_err());
@@ -566,7 +567,9 @@ mod tests {
 		let mut unknown_cycles = health.clone();
 		unknown_cycles.insert("ChargeCycles".into(), (-1_i32).into());
 		assert_eq!(
-			snapshot(&present, Some(&unknown_cycles)).unwrap().cycle_count,
+			snapshot(&present, Some(&unknown_cycles))
+				.unwrap()
+				.cycle_count,
 			0,
 			"a negative ChargeCycles means the firmware doesn't report it"
 		);

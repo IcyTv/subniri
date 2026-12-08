@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned nightly used by both the dev shell and the Nix build (via rust-overlay).
+# Bump deliberately; nightly is needed for eBPF (build-std) crates.
+channel = "nightly-2026-12-01"
+profile = "minimal"
+components = ["rustfmt", "rust-src", "rust-analyzer", "clippy"]

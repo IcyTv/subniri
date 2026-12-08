@@ -1003,7 +1003,8 @@ impl NightlightControllerTask {
 			for i in 0..size {
 				let x = i as f32 / (size - 1) as f32;
 				#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-				let wchar = (x * channel * brightness * f32::from(u16::MAX)).clamp(0.0, 65535.0) as u16;
+				let wchar =
+					(x * channel * brightness * f32::from(u16::MAX)).clamp(0.0, 65535.0) as u16;
 				let bytes = wchar.to_ne_bytes();
 				let Some(slot) = mmap.get_mut(idx..idx + 2) else {
 					return Err(std::io::Error::other("gamma LUT mmap is too small"));

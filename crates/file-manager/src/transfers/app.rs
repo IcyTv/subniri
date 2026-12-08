@@ -766,8 +766,8 @@ impl FileManager {
 								match answers.recv_timeout(Duration::from_millis(100)) {
 									Ok(decision) => {
 										if entry_conflict
-											&& decision.remaining && decision.choice
-											!= Choice::ApproveRecovery
+											&& decision.remaining
+											&& decision.choice != Choice::ApproveRecovery
 										{
 											remaining = Some((directories, decision.choice));
 										}

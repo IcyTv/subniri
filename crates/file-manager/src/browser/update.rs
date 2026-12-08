@@ -14,11 +14,13 @@ impl FileManager {
 					| Message::OpenEntry(_)
 					| Message::OpenSelected
 					| Message::GoTo(_)
-					| Message::GoUp | Message::GoBack
+					| Message::GoUp
+					| Message::GoBack
 					| Message::GoForward
 					| Message::Search(_)
 					| Message::View(_)
-					| Message::Sort | Message::Refresh
+					| Message::Sort
+					| Message::Refresh
 					| Message::NewFolder
 					| Message::NewFile
 					| Message::Rename

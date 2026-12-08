@@ -197,7 +197,8 @@ async fn attempt(
 // PAM already said yes with no deliberate action behind it; hold the result
 // here until the user explicitly presses through, or cancels outright.
 async fn confirm(
-	request: &Request, commands: &async_channel::Receiver<Command>, events: &async_channel::Sender<Event>,
+	request: &Request, commands: &async_channel::Receiver<Command>,
+	events: &async_channel::Sender<Event>,
 ) -> Outcome {
 	let _ = events.send(Event::ConfirmRequired { id: request.id }).await;
 

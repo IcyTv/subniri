@@ -180,7 +180,8 @@ impl FileManager {
 						.enabled(
 							!state.busy
 								&& !self.trash_state.busy
-								&& state.loaded && !state.blocked(),
+								&& state.loaded
+								&& !state.blocked(),
 						),
 				);
 			}

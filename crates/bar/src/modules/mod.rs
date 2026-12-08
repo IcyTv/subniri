@@ -100,6 +100,7 @@ pub enum ModuleKind {
 	Bluetooth,
 	Battery,
 	Clock,
+	Taskbar,
 }
 
 const MODULE_HEIGHT: f32 = 48.0;
@@ -321,6 +322,12 @@ impl Module {
 			(Self::MediaControls(controls), ModuleMessage::MediaControls(message)) => {
 				return controls.update(message).map(ModuleMessage::MediaControls);
 			}
+			(
+				Self::Taskbar(Some(_)),
+				ModuleMessage::Taskbar(taskbar::Message::OpenContextMenu(bounds)),
+			) => {
+				return Task::done(ModuleMessage::OpenPopup(ModuleKind::Taskbar, bounds));
+			}
 			(Self::Taskbar(Some(taskbar)), ModuleMessage::Taskbar(message)) => {
 				taskbar.update(message);
 			}
@@ -415,6 +422,7 @@ impl Module {
 			Self::Battery(battery) => battery.view_popup(colors).map(ModuleMessage::Battery),
 			Self::Clock(clock) => clock.view_popup(colors).map(ModuleMessage::Clock),
 			Self::Network(network) => network.view_popup(colors).map(ModuleMessage::Network),
+			Self::Taskbar(Some(taskbar)) => taskbar.view_popup(colors).map(ModuleMessage::Taskbar),
 			_ => neo_card(text("No popup for module").color(colors.on_accent))
 				.with_colors(colors)
 				.background(colors.feedback.danger)

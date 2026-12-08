@@ -277,7 +277,8 @@ impl FileManager {
 					if let Some(message) = self.editing.pending.as_deref_mut() {
 						if let crate::Message::Browser(
 							Message::Clicked(p) | Message::OpenEntry(p) | Message::GoTo(p),
-						) = message && *p == editor.entry.path
+						) = message
+							&& *p == editor.entry.path
 						{
 							*p = path.clone();
 						}

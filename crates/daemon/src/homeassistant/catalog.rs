@@ -488,7 +488,8 @@ impl HomeassistantService {
 			.connection
 			.object_server()
 			.remove::<HomeassistantEntityServer<HomeassistantEntityService>, _>(path)
-			.await && !matches!(error, zbus::Error::InterfaceNotFound)
+			.await
+			&& !matches!(error, zbus::Error::InterfaceNotFound)
 		{
 			log::warn!("Failed to remove Home Assistant entity {entity_id}: {error}");
 		}

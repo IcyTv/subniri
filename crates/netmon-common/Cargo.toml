@@ -1,0 +1,16 @@
+[package]
+name = "netmon-common"
+version.workspace = true
+authors.workspace = true
+description.workspace = true
+edition.workspace = true
+documentation.workspace = true
+
+[features]
+user = ["dep:aya"]
+
+[dependencies]
+aya = { version = "0.16.0", optional = true }
+
+[lints]
+workspace = true

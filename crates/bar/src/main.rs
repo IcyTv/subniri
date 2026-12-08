@@ -1210,7 +1210,7 @@ fn open_power_menu() {
 }
 
 fn iceout_bin() -> Option<PathBuf> {
-	option_env!("SUBNIRI_ICEOUT_BIN")
+	std::env::var_os("SUBNIRI_ICEOUT_BIN")
 		.map(PathBuf::from)
 		.or_else(|| {
 			std::env::current_exe()
@@ -1232,7 +1232,7 @@ fn open_settings() {
 }
 
 fn snowconf_bin() -> Option<PathBuf> {
-	option_env!("SUBNIRI_SNOWCONF_BIN")
+	std::env::var_os("SUBNIRI_SNOWCONF_BIN")
 		.map(PathBuf::from)
 		.or_else(|| {
 			std::env::current_exe()

@@ -509,7 +509,8 @@ where
 				if self.enabled && state.pressed.value() =>
 			{
 				if over
-					&& !is_captured && let Some(message) = self.on_press.clone()
+					&& !is_captured
+					&& let Some(message) = self.on_press.clone()
 				{
 					shell.publish(match message {
 						OnPress::Message(message) => message,
@@ -584,7 +585,8 @@ where
 			offset,
 			|renderer| {
 				if state.focused
-					&& self.enabled && let Some(color) = self.focus_marker
+					&& self.enabled
+					&& let Some(color) = self.focus_marker
 				{
 					renderer.fill_quad(
 						renderer::Quad {

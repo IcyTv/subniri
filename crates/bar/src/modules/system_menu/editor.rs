@@ -484,10 +484,11 @@ impl<Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, Renderer>
 			if redraw
 				|| (shown
 					&& !self.editing
-					&& self.ready && !state
-					.motion
-					.get(index)
-					.is_some_and(|motion| motion.active(state.now)))
+					&& self.ready
+					&& !state
+						.motion
+						.get(index)
+						.is_some_and(|motion| motion.active(state.now)))
 			{
 				child.as_widget_mut().update(
 					tree,

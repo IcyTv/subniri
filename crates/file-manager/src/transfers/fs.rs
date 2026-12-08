@@ -237,7 +237,8 @@ pub(super) fn same_contents(actual: &Snapshot, expected: &Snapshot, identity: bo
 				&& a.digest == b.digest
 				&& (a.kind != Kind::File
 					|| !a.digest.is_empty()
-					|| !identity || a.changed == b.changed)
+					|| !identity
+					|| a.changed == b.changed)
 				&& (a.kind == Kind::Directory || (a.length == b.length && a.modified == b.modified))
 				&& (!identity || (a.device, a.inode) == (b.device, b.inode))
 		})
@@ -434,10 +435,11 @@ fn verify_entry(actual: &Entry, expected: &Entry) -> io::Result<()> {
 			expected.inode,
 			expected.kind,
 			expected.mode,
-		) || (actual.kind != Kind::Directory
-		&& (actual.digest != expected.digest
-			|| actual.modified != expected.modified
-			|| actual.length != expected.length))
+		)
+		|| (actual.kind != Kind::Directory
+			&& (actual.digest != expected.digest
+				|| actual.modified != expected.modified
+				|| actual.length != expected.length))
 	{
 		return Err(invalid("Entry identity or contents changed"));
 	}

@@ -22,10 +22,10 @@ layouts, responsive widgets, resizing, and animation behavior.
 
 By default, it looks for `iceout` next to the running `polarbar` executable. During development, this means `target/debug/polarbar` will launch `target/debug/iceout`.
 
-Packagers can override this at compile time with `SUBNIRI_ICEOUT_BIN`:
+Packagers can override this at runtime with `SUBNIRI_ICEOUT_BIN` (and `SUBNIRI_SNOWCONF_BIN` for the settings app), e.g. in a wrapper:
 
 ```sh
-SUBNIRI_ICEOUT_BIN=/nix/store/.../bin/iceout cargo build -p polarbar
+SUBNIRI_ICEOUT_BIN=/nix/store/.../bin/iceout polarbar
 ```
 
-This avoids relying on the user's `PATH`.
+This avoids relying on the user's `PATH`. The Nix package sets both in the `polarbar` wrapper.
