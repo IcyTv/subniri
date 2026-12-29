@@ -85,10 +85,17 @@ fn require_sandbox(with_override: bool) -> Result<PathBuf, Error> {
 	Ok(root)
 }
 
+/// The system menu always persists as rows, so a `widgets` layout comes back
+/// in row form: compare configs with the layout in that form.
+fn same_layout_form(mut config: ConfigFile) -> ConfigFile {
+	config.system_menu = config::SystemMenu::from_rows(config.system_menu.effective_rows());
+	config
+}
+
 fn seed(root: &std::path::Path) -> Result<(ConfigFile, String), Error> {
 	let mut config = ConfigFile::default();
 	config.spotify.poll_interval_seconds = 37;
-	config.spotify.client_id = "0123456789abcdef0123456789abcdef".into();
+	config.notifications.max_visible = 5;
 	config.system_menu.widgets = vec![Bluetooth, Nightlight];
 	let mut document = "// unrelated configuration comment\n".parse::<kdl::KdlDocument>()?;
 	config.write_to_file(&mut document, root.join("config.kdl"))?;
@@ -147,7 +154,10 @@ async fn direct_write_child() -> Result<(), Error> {
 	let (initial, _) = seed(&root)?;
 	let mut bar = crate::tests::empty_bar();
 	let _ = bar.update(BarMessage::ConfigUpdated);
-	assert_eq!(bar.config_file, initial);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(initial.clone())
+	);
 
 	let first = output(save(&mut bar, vec![Wifi])).await?;
 	assert_saved(&first, true);
@@ -168,7 +178,7 @@ async fn direct_write_child() -> Result<(), Error> {
 	assert_eq!(save(&mut bar, vec![Nightlight]).units(), 0);
 	let (mut document, mut external) = ConfigFile::load()?;
 	external.spotify.poll_interval_seconds = 67;
-	external.spotify.client_id = "abcdef0123456789abcdef0123456789".into();
+	external.notifications.max_visible = 7;
 	external.write_to_file(&mut document, root.join("config.kdl"))?;
 	let mut expected = external;
 	expected.system_menu.widgets = vec![Nightlight];
@@ -177,18 +187,22 @@ async fn direct_write_child() -> Result<(), Error> {
 	let next_write = bar.update(first);
 	let _ = bar.update(BarMessage::ConfigUpdated);
 	assert_eq!(
-		bar.config_file, expected,
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(expected.clone()),
 		"reload during a pending write must retain the latest layout and fresh unrelated settings"
 	);
 	let final_result = output(next_write).await?;
 	assert_saved(&final_result, true);
 	finish_and_reload(&mut bar, final_result).await?;
 	assert_eq!(
-		ConfigFile::load()?.1,
-		expected,
+		same_layout_form(ConfigFile::load()?.1.clone()),
+		same_layout_form(expected.clone()),
 		"compare the whole persisted config, not only layout"
 	);
-	assert_eq!(bar.config_file, expected);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(expected.clone())
+	);
 	let persisted = std::fs::read_to_string(root.join("config.kdl"))?;
 	assert!(persisted.contains("unrelated configuration comment"));
 
@@ -205,8 +219,14 @@ async fn direct_write_child() -> Result<(), Error> {
 	assert_eq!(std::fs::read_to_string(root.join("config.kdl"))?, malformed);
 	std::fs::write(root.join("config.kdl"), persisted)?;
 	finish_and_reload(&mut bar, failed).await?;
-	assert_eq!(bar.config_file, expected);
-	assert_eq!(ConfigFile::load()?.1, expected);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(expected.clone())
+	);
+	assert_eq!(
+		same_layout_form(ConfigFile::load()?.1.clone()),
+		same_layout_form(expected.clone())
+	);
 	Ok(())
 }
 
@@ -289,17 +309,25 @@ async fn failed_override_write_child() -> Result<(), Error> {
 	let (initial, original) = seed(&root)?;
 	let blocker = root.join("override");
 	// A regular file where the override's parent directory belongs: reads of
-	// the valid declarative config succeed, but actual fs::write fails with
-	// ENOTDIR. Deterministic even as root; no permission-based fault simulation.
+	// the valid declarative config succeed, but creating the override fails
+	// (EEXIST from creating its directory, or ENOTDIR from writing into it).
+	// Deterministic even as root; no permission-based fault simulation.
 	std::fs::write(&blocker, "injected non-directory output parent")?;
 	let mut bar = crate::tests::empty_bar();
 	let _ = bar.update(BarMessage::ConfigUpdated);
-	assert_eq!(bar.config_file, initial);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(initial.clone())
+	);
 	let failed = output(save(&mut bar, vec![Wifi])).await?;
 	assert_saved(&failed, false);
 	assert!(
-		matches!(&failed, BarMessage::SystemMenuWidgetsSaved(Err(error)) if error.contains("os error 20")),
-		"expected ENOTDIR from the real file write: {failed:?}"
+		matches!(
+			&failed,
+			BarMessage::SystemMenuWidgetsSaved(Err(error))
+				if error.contains("os error 17") || error.contains("os error 20")
+		),
+		"expected EEXIST/ENOTDIR from the real override write: {failed:?}"
 	);
 	assert_eq!(std::fs::read_to_string(root.join("config.kdl"))?, original);
 	assert_eq!(
@@ -309,7 +337,8 @@ async fn failed_override_write_child() -> Result<(), Error> {
 	assert!(!root.join("override/config.kdl").exists());
 	finish_and_reload(&mut bar, failed).await?;
 	assert_eq!(
-		bar.config_file, initial,
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(initial.clone()),
 		"a terminal failed write must reload confirmed disk state"
 	);
 
@@ -319,7 +348,7 @@ async fn failed_override_write_child() -> Result<(), Error> {
 	assert_eq!(save(&mut bar, vec![Nightlight]).units(), 0);
 	let (mut document, mut external) = ConfigFile::load_declarative()?;
 	external.spotify.poll_interval_seconds = 89;
-	external.spotify.client_id = "abcdef0123456789abcdef0123456789".into();
+	external.notifications.max_visible = 7;
 	external.write_to_file(&mut document, root.join("config.kdl"))?;
 	let declarative = std::fs::read_to_string(root.join("config.kdl"))?;
 	std::fs::remove_file(&blocker)?; // This test created this exact fixture file.
@@ -333,13 +362,22 @@ async fn failed_override_write_child() -> Result<(), Error> {
 		Some(&config::SystemMenu::from_widgets(vec![Nightlight]))
 	);
 	let _ = bar.update(BarMessage::ConfigUpdated);
-	assert_eq!(bar.config_file, expected);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(expected.clone())
+	);
 	let saved = output(next_write).await?;
 	assert_saved(&saved, true);
 	finish_and_reload(&mut bar, saved).await?;
 	assert_eq!(ConfigFile::active_path()?, root.join("override/config.kdl"));
-	assert_eq!(ConfigFile::load()?.1, expected);
-	assert_eq!(bar.config_file, expected);
+	assert_eq!(
+		same_layout_form(ConfigFile::load()?.1.clone()),
+		same_layout_form(expected.clone())
+	);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(expected.clone())
+	);
 	assert_eq!(
 		std::fs::read_to_string(root.join("config.kdl"))?,
 		declarative,
@@ -361,8 +399,14 @@ async fn failed_override_write_child() -> Result<(), Error> {
 	let saved = output(save(&mut bar, vec![Wifi])).await?;
 	assert_saved(&saved, true);
 	finish_and_reload(&mut bar, saved).await?;
-	assert_eq!(ConfigFile::load()?.1, expected);
-	assert_eq!(bar.config_file, expected);
+	assert_eq!(
+		same_layout_form(ConfigFile::load()?.1.clone()),
+		same_layout_form(expected.clone())
+	);
+	assert_eq!(
+		same_layout_form(bar.config_file.clone()),
+		same_layout_form(expected.clone())
+	);
 	assert_eq!(
 		ConfigFile::load_declarative()?
 			.1
