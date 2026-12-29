@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <!-- Hand-authored SVG by Claude Opus 5.5. See README.md. -->
+  <title id="title">Icetop</title>
+  <desc id="desc">A mint system monitor showing ice-blue usage bars and an activity pulse, capped with icicles.</desc>
+  <path fill="#202733" d="M36 50h200v176H36Z"/>
+  <g stroke="#202733" stroke-width="8" stroke-linejoin="miter">
+    <path fill="#79D9A6" d="M28 40h200v176H28Z"/>
+  </g>
+  <path fill="#4DBA85" d="M32 202h192v10H32Z"/>
+  <path fill="#202733" stroke="#202733" stroke-width="8" stroke-linejoin="miter" d="M48 96h160v100H48Z"/>
+  <g fill="#45ADC5">
+    <path d="M60 154h18v30H60Z"/>
+    <path d="M84 132h18v52H84Z"/>
+    <path d="M108 146h18v38h-18Z"/>
+    <path d="M132 118h18v66h-18Z"/>
+    <path d="M156 140h18v44h-18Z"/>
+    <path d="M180 126h18v58h-18Z"/>
+  </g>
+  <g fill="#89DEEB">
+    <path d="M60 154h18v6H60Z"/>
+    <path d="M84 132h18v6H84Z"/>
+    <path d="M108 146h18v6h-18Z"/>
+    <path d="M132 118h18v6h-18Z"/>
+    <path d="M156 140h18v6h-18Z"/>
+    <path d="M180 126h18v6h-18Z"/>
+  </g>
+  <path fill="none" stroke="#202733" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" d="M58 152h26l12-32 20 52 18-44 12 24h50"/>
+  <path fill="none" stroke="#C8F7DC" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M58 152h26l12-32 20 52 18-44 12 24h50"/>
+  <path fill="#89DEEB" stroke="#202733" stroke-width="8" stroke-linejoin="miter" d="M28 40h200v28l-16-5-9 23-11-26-20 7-13-12-18 18-14-15-22 10-12-14-20 9-12 22-11-21-22 6Z"/>
+  <path fill="#F2FCFF" d="M36 48h180l-26 8-22-2-24 6-16-8-24 7-20-5-26 6-20-4Z"/>
+</svg>

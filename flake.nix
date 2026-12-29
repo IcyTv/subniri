@@ -260,6 +260,19 @@
             };
           }
           {
+            name = "icetop";
+            package = "task-manager";
+            bin = "icetop";
+            wrapArgs = guiWrapArgs [];
+            desktopEntry = {
+              desktopName = "Icetop";
+              genericName = "Task Manager";
+              comment = "Monitor processes, performance, and services";
+              categories = ["System" "Monitor"];
+              keywords = ["process" "cpu" "memory" "gpu" "kill" "services"];
+            };
+          }
+          {
             name = "icepickd";
             package = "indexer";
             bin = "icepickd";

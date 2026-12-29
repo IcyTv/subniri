@@ -6,6 +6,10 @@ description.workspace = true
 edition.workspace = true
 documentation.workspace = true
 
+[[bin]]
+name = "icetop"
+path = "src/main.rs"
+
 [dependencies]
 clap.workspace = true
 daemon-common.workspace = true

@@ -34,9 +34,19 @@ struct Args {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-	log::init!("task_manager")?;
+	log::init!("task_manager", "icetop")?;
 
 	let app = iced::application(TaskManager::new, TaskManager::update, TaskManager::view)
+		.title("Icetop")
+		.window(iced::window::Settings {
+			// Matches the installed `icetop.desktop`, so compositors and
+			// taskbars resolve the window's icon and name.
+			platform_specific: iced::window::settings::PlatformSpecific {
+				application_id: "icetop".into(),
+				..Default::default()
+			},
+			..Default::default()
+		})
 		.theme(|task_manager: &TaskManager| task_manager.apperance.colors().iced_theme())
 		.style(TaskManager::style)
 		.subscription(TaskManager::subscription);

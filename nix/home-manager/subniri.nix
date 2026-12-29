@@ -51,6 +51,10 @@
       package = packages.fileberg;
       description = "Fileberg file manager application";
     };
+    icetop = {
+      package = packages.icetop;
+      description = "Icetop task manager application";
+    };
     cli = {
       package = packages.subniri-cli;
       description = "Subniri CLI tool";
