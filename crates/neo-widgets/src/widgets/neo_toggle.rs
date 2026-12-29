@@ -6,7 +6,7 @@ use iced::{
 		Widget, layout, mouse, renderer,
 		widget::{Tree, tree},
 	},
-	window,
+	touch, window,
 };
 
 use crate::{
@@ -172,13 +172,17 @@ where
 		state.toggled.go_mut(self.toggled, Instant::now());
 
 		match event {
-			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if over => {
+			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerPressed { .. })
+				if over =>
+			{
 				state.pressed.go_mut(true, Instant::now());
 
 				shell.request_redraw();
 				shell.capture_event();
 			}
 			Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerLifted { .. })
 				if state.pressed.value() =>
 			{
 				if over && let Some(on_toggled) = &self.on_toggled {
@@ -191,7 +195,9 @@ where
 				shell.request_redraw();
 				shell.capture_event();
 			}
-			Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused)
+			Event::Mouse(mouse::Event::CursorLeft)
+			| Event::Touch(touch::Event::FingerLost { .. })
+			| Event::Window(window::Event::Unfocused)
 				if state.pressed.value() =>
 			{
 				state.pressed.go_mut(false, Instant::now());

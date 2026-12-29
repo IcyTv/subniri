@@ -9,7 +9,7 @@ use iced::{
 		Widget, layout, mouse, renderer,
 		widget::{Tree, tree},
 	},
-	border, window,
+	border, touch, window,
 };
 use num_traits::{AsPrimitive, Num, NumCast, ToPrimitive};
 
@@ -373,7 +373,10 @@ where
 		}
 
 		match event {
-			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if over => {
+			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerPressed { .. })
+				if over =>
+			{
 				state.pressed.go_mut(true, Instant::now());
 
 				let cursor_pos = cursor.position().unwrap_or_default();
@@ -420,7 +423,9 @@ where
 				shell.request_redraw();
 				shell.capture_event();
 			}
+			// A lost touch keeps the value it was dragged to, like a release.
 			Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
 				if state.pressed.value() =>
 			{
 				let value = self.value_from_percentage(state.percentage);
@@ -433,7 +438,10 @@ where
 				shell.request_redraw();
 				shell.capture_event();
 			}
-			Event::Mouse(mouse::Event::CursorMoved { position }) if state.pressed.value() => {
+			Event::Mouse(mouse::Event::CursorMoved { position })
+			| Event::Touch(touch::Event::FingerMoved { position, .. })
+				if state.pressed.value() =>
+			{
 				state.last_cursor_position = Some(*position);
 				let x = position.x;
 				let x = x.clamp(bounds.x, bounds.x + bounds.width) - bounds.x;

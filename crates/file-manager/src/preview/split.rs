@@ -61,6 +61,7 @@ impl<R: Renderer> Widget<Message, iced::Theme, R> for Divider {
 
 		match event {
 			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(iced::touch::Event::FingerPressed { .. })
 				if cursor.is_over(layout.bounds()) =>
 			{
 				if let Some(point) = cursor.position() {
@@ -68,19 +69,24 @@ impl<R: Renderer> Widget<Message, iced::Theme, R> for Divider {
 					shell.capture_event();
 				}
 			}
-			Event::Mouse(mouse::Event::CursorMoved { position }) if drag.start.is_some() => {
+			Event::Mouse(mouse::Event::CursorMoved { position })
+			| Event::Touch(iced::touch::Event::FingerMoved { position, .. })
+				if drag.start.is_some() =>
+			{
 				if let Some((x, width)) = drag.start {
 					shell.publish(super::Message::Resize(width + x - position.x).into());
 					shell.capture_event();
 				}
 			}
 			Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+			| Event::Touch(iced::touch::Event::FingerLifted { .. })
 				if drag.start.take().is_some() =>
 			{
 				shell.capture_event()
 			}
 			Event::Window(iced::window::Event::Unfocused)
-			| Event::Mouse(mouse::Event::CursorLeft) => drag.start = None,
+			| Event::Mouse(mouse::Event::CursorLeft)
+			| Event::Touch(iced::touch::Event::FingerLost { .. }) => drag.start = None,
 			_ => {}
 		}
 	}

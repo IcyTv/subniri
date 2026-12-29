@@ -820,7 +820,7 @@ dependencies = [
  "usvg",
  "utilities",
  "wayland-client",
- "zbus",
+ "zbus 5.19.0",
  "zbus_xml",
  "zvariant",
 ]
@@ -886,7 +886,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "shlex 1.3.0",
  "syn 2.0.119",
 ]
@@ -1395,7 +1395,7 @@ dependencies = [
  "launcher-common",
  "systemd",
  "tokio",
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -1735,7 +1735,7 @@ dependencies = [
  "linebender_resource_handle",
  "log 0.4.35",
  "rangemap",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "self_cell",
  "skrifa 0.40.0",
  "smol_str 0.3.7",
@@ -1880,7 +1880,7 @@ dependencies = [
  "cosmic-text",
  "etagere",
  "lru 0.16.4",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "wgpu",
 ]
 
@@ -1988,7 +1988,7 @@ dependencies = [
  "uuid",
  "wayrs-client",
  "wayrs-protocols",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -2001,7 +2001,7 @@ dependencies = [
  "jiff",
  "serde",
  "uuid",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -2727,7 +2727,7 @@ dependencies = [
  "url",
  "utilities",
  "xdg-mime",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -3105,7 +3105,7 @@ dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "wasi",
+ "wasi 0.11.1+wasi-snapshot-preview1",
  "wasm-bindgen",
 ]
 
@@ -3716,7 +3716,7 @@ dependencies = [
  "log 0.4.35",
  "num-traits",
  "raw-window-handle",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "smol_str 0.2.2",
  "thiserror 2.0.21",
  "unicode-segmentation",
@@ -3803,7 +3803,7 @@ dependencies = [
  "futures",
  "iced_core",
  "log 0.4.35",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "tokio",
  "wasm-bindgen-futures",
  "wasmtimer",
@@ -3825,7 +3825,7 @@ dependencies = [
  "log 0.4.35",
  "lyon_path",
  "raw-window-handle",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "thiserror 2.0.21",
 ]
 
@@ -3882,7 +3882,7 @@ dependencies = [
  "kurbo 0.10.4",
  "log 0.4.35",
  "resvg",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "softbuffer",
  "tiny-skia",
 ]
@@ -3916,7 +3916,7 @@ dependencies = [
  "log 0.4.35",
  "lyon",
  "resvg",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "thiserror 2.0.21",
  "wgpu",
 ]
@@ -3932,7 +3932,7 @@ dependencies = [
  "log 0.4.35",
  "num-traits",
  "pulldown-cmark",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "thiserror 2.0.21",
  "unicode-segmentation",
 ]
@@ -3949,7 +3949,7 @@ dependencies = [
  "log 0.4.35",
  "mundy",
  "objc2 0.5.3",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "sysinfo 0.33.1",
  "thiserror 2.0.21",
  "tracing",
@@ -4218,7 +4218,7 @@ dependencies = [
  "tantivy 0.26.2",
  "tantivy-derive",
  "tokio",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -4227,7 +4227,7 @@ name = "indexer-common"
 version = "0.0.1"
 dependencies = [
  "serde",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -4659,14 +4659,14 @@ dependencies = [
  "tantivy 0.26.2",
  "tokio",
  "utilities",
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
 name = "launcher-common"
 version = "0.0.1"
 dependencies = [
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -4783,6 +4783,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
 dependencies = [
  "pkg-config",
+]
+
+[[package]]
+name = "libdrm_amdgpu_sys"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1906d62e4f68e367feddc504e3171e649c4015c4a88a0bfbde29e317d9c2bd8f"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -5097,7 +5106,7 @@ dependencies = [
  "neo-widgets",
  "nix 0.31.3",
  "serde",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -5412,7 +5421,7 @@ checksum = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee"
 dependencies = [
  "libc",
  "log 0.4.35",
- "wasi",
+ "wasi 0.11.1+wasi-snapshot-preview1",
  "windows-sys 0.61.2",
 ]
 
@@ -5434,7 +5443,7 @@ dependencies = [
  "futures",
  "thiserror 2.0.21",
  "tokio",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -5467,7 +5476,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows 0.62.2",
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -5553,7 +5562,7 @@ dependencies = [
  "niri-ipc",
  "num-traits",
  "tokio",
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -5565,7 +5574,7 @@ dependencies = [
  "log 0.0.1",
  "netmon-common",
  "tokio",
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -5631,7 +5640,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -5878,6 +5887,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "nvml-wrapper"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d164abbde0b3c03edb9edb9cb8d31a7f5b79015c692b7c771f6e0840e9106b9f"
+dependencies = [
+ "bitflags 2.13.2",
+ "libloading",
+ "nvml-wrapper-sys",
+ "static_assertions",
+ "thiserror 1.0.69",
+ "wrapcenum-derive",
+]
+
+[[package]]
+name = "nvml-wrapper-sys"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d2079f4c9b6d2170bfb71c6355734ead6c47da75c179847395c31f9f2f66ede"
+dependencies = [
+ "libloading",
 ]
 
 [[package]]
@@ -6257,6 +6289,15 @@ checksum = "0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc"
 dependencies = [
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "objc2-system-configuration"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
+dependencies = [
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -6767,7 +6808,7 @@ dependencies = [
  "neo-widgets",
  "nix 0.31.3",
  "tokio",
- "zbus",
+ "zbus 5.19.0",
  "zeroize",
  "zvariant",
 ]
@@ -7126,7 +7167,7 @@ dependencies = [
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "rustls 0.23.46",
  "socket2",
  "thiserror 2.0.21",
@@ -7148,7 +7189,7 @@ dependencies = [
  "rand 0.10.3",
  "rand_pcg",
  "ring",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "rustls 0.23.46",
  "rustls-pki-types",
  "slab",
@@ -7725,9 +7766,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustc_version"
@@ -8091,7 +8132,7 @@ dependencies = [
  "futures-util",
  "serde",
  "thiserror 2.0.21",
- "zbus",
+ "zbus 5.19.0",
  "zvariant",
 ]
 
@@ -8245,7 +8286,7 @@ dependencies = [
  "open",
  "tokio",
  "url",
- "zbus",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -9291,7 +9332,7 @@ dependencies = [
  "rayon",
  "regex",
  "rust-stemmers",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "serde",
  "serde_json",
  "sketches-ddsketch 0.3.2",
@@ -9343,7 +9384,7 @@ dependencies = [
  "rayon",
  "regex",
  "rust-stemmers",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "serde",
  "serde_json",
  "sketches-ddsketch 0.4.2",
@@ -9581,17 +9622,31 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 name = "task-manager"
 version = "0.0.1"
 dependencies = [
+ "clap",
  "daemon-common",
  "float-ord",
+ "freedesktop-desktop-entry",
+ "futures",
  "human_bytes",
  "iced",
+ "jiff",
+ "libdrm_amdgpu_sys",
  "log 0.0.1",
  "neo-widgets",
+ "niri-ipc",
  "nix 0.31.3",
+ "nvml-wrapper",
  "procfs",
+ "rustc-hash 2.1.4",
  "strum 0.28.0",
+ "thousands",
  "tokio",
- "zbus",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "whoami",
+ "zbus 5.19.0",
+ "zbus_systemd",
 ]
 
 [[package]]
@@ -9682,6 +9737,12 @@ dependencies = [
  "quote",
  "syn 3.0.9",
 ]
+
+[[package]]
+name = "thousands"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bf63baf9f5039dadc247375c29eb13706706cfde997d0330d05aa63a77d8820"
 
 [[package]]
 name = "thread_local"
@@ -10535,12 +10596,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
+name = "wasi"
+version = "0.14.7+wasi-0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "883478de20367e224c0090af9cf5f9fa85bed63a95c1abf3afc5c083ebc06e8c"
+dependencies = [
+ "wasip2",
+]
+
+[[package]]
 name = "wasip2"
 version = "1.0.4+wasi-0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
  "wit-bindgen",
+]
+
+[[package]]
+name = "wasite"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66fe902b4a6b8028a753d5424909b764ccf79b7a209eac9bf97e59cda9f71a42"
+dependencies = [
+ "wasi 0.14.7+wasi-0.2.4",
 ]
 
 [[package]]
@@ -11060,6 +11139,13 @@ name = "whoami"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626c4bac6755d76ffc12cb01b2eac751db1996b9e0041de9aa02c8c211ddc82c"
+dependencies = [
+ "libc",
+ "libredox",
+ "objc2-system-configuration",
+ "wasite",
+ "web-sys",
+]
 
 [[package]]
 name = "winapi"
@@ -11587,6 +11673,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wrapcenum-derive"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a76ff259533532054cfbaefb115c613203c73707017459206380f03b3b3f266e"
+dependencies = [
+ "darling 0.20.11",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11750,9 +11848,37 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.5",
- "zbus_macros",
+ "zbus_macros 5.19.0",
  "zbus_names",
  "zvariant",
+]
+
+[[package]]
+name = "zbus"
+version = "6.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b4aae740b23927ceabed962431abab2cdefb9f7f885e5bbab062da09bf580e4"
+dependencies = [
+ "async-trait",
+ "bitflags 2.13.2",
+ "endi",
+ "futures-core",
+ "hex",
+ "libc",
+ "ordered-stream",
+ "rustix 1.1.6",
+ "serde",
+ "serde_repr",
+ "socket2",
+ "tokio",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winnow 1.0.5",
+ "zbus_macros 6.8.0",
+ "zbus_utils",
+ "zcheapstr",
+ "zruntime",
 ]
 
 [[package]]
@@ -11770,6 +11896,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbus_macros"
+version = "6.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+ "zbus_utils",
+]
+
+[[package]]
 name = "zbus_names"
 version = "4.3.4"
 source = "git+https://github.com/IcyTv/zbus?rev=f8e7b0c9#f8e7b0c92532aa6061e94ea3e8a123a9a635f3ae"
@@ -11777,6 +11915,29 @@ dependencies = [
  "serde",
  "winnow 1.0.5",
  "zvariant",
+]
+
+[[package]]
+name = "zbus_systemd"
+version = "0.26201.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "670a53e453e8c9f29ed81e109cace34f4d9d30aedca4c40d5f1c83937c03a5fd"
+dependencies = [
+ "serde",
+ "zbus 6.3.0",
+]
+
+[[package]]
+name = "zbus_utils"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.9",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -11912,6 +12073,16 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zruntime"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
+dependencies = [
+ "futures-core",
+ "futures-io",
+]
 
 [[package]]
 name = "zstd"

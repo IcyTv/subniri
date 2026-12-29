@@ -5,11 +5,12 @@ use std::{
 };
 
 use iced::{
-	Color, Element, Event, Length, Padding, Point, Rectangle, Size, Vector,
+	Color, Element, Event, Length, Padding, Point, Rectangle, Size, Task, Vector,
 	advanced::{
 		Layout, Shell, Widget, layout, mouse, renderer,
 		widget::{self, Tree, operation, tree},
 	},
+	touch,
 	widget::Id,
 };
 
@@ -19,6 +20,9 @@ use crate::{
 };
 
 const SCROLL_EPSILON: f32 = 0.5;
+/// How far a finger must move vertically before a touch becomes a scroll
+/// gesture (and stops being a tap for the content).
+pub(crate) const TOUCH_SLOP: f32 = 8.0;
 
 pub fn neo_scrollable<'a, Message, Theme, Renderer>(
 	content: impl Into<Element<'a, Message, Theme, Renderer>>,
@@ -37,7 +41,7 @@ pub fn neo_scrollable<'a, Message, Theme, Renderer>(
 /// `Length::Shrink`) every row is visible, so nothing is saved.
 pub fn neo_virtual_list<'a, Message, Theme, Renderer>(
 	count: usize, row_height: f32,
-	view: impl Fn(usize) -> Element<'a, Message, Theme, Renderer> + 'a,
+	view: impl FnMut(usize) -> Element<'a, Message, Theme, Renderer> + 'a,
 ) -> NeoScrollable<'a, Message, Theme, Renderer> {
 	NeoScrollable::with_content(Content::Virtual(VirtualContent {
 		count,
@@ -57,7 +61,7 @@ struct VirtualContent<'a, Message, Theme, Renderer> {
 	count: usize,
 	row_height: f32,
 	overscan: usize,
-	view: Box<dyn Fn(usize) -> Element<'a, Message, Theme, Renderer> + 'a>,
+	view: Box<dyn FnMut(usize) -> Element<'a, Message, Theme, Renderer> + 'a>,
 	/// Materialized rows, in order. Covers `State::rows` and is parallel to
 	/// `tree.children`.
 	rows: Vec<Element<'a, Message, Theme, Renderer>>,
@@ -94,6 +98,7 @@ pub struct NeoScrollable<'a, Message, Theme, Renderer> {
 	track_width: f32,
 	spacing: f32,
 	on_scroll: Option<Rc<dyn Fn() -> Message + 'a>>,
+	on_visible_rows: Option<Box<dyn Fn(Range<usize>) -> Message + 'a>>,
 	smooth_scroll: bool,
 	scroll_duration: Duration,
 	content_style: NeoContentSurfaceStyle,
@@ -115,6 +120,7 @@ impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 			track_width: 6.0,
 			spacing: 4.0,
 			on_scroll: None,
+			on_visible_rows: None,
 			smooth_scroll: true,
 			scroll_duration: Duration::from_millis(100),
 			content_style: NeoContentSurfaceStyle {
@@ -177,6 +183,14 @@ impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 
 	pub fn on_scroll<F: Fn() -> Message + 'a>(mut self, func: F) -> Self {
 		self.on_scroll = Some(Rc::new(func));
+		self
+	}
+
+	/// For a virtual list: publishes the indices of the rows on screen
+	/// (without overscan) whenever they change, by scrolling, resizing or a
+	/// change in the row count. Ignored for other content.
+	pub fn on_visible_rows<F: Fn(Range<usize>) -> Message + 'a>(mut self, func: F) -> Self {
+		self.on_visible_rows = Some(Box::new(func));
 		self
 	}
 
@@ -324,6 +338,25 @@ impl<'a, Message, Theme, Renderer> NeoScrollable<'a, Message, Theme, Renderer> {
 		}
 	}
 
+	/// Scrolls immediately (a dragging finger should not lag behind) by `dy`.
+	fn touch_scroll_by(
+		&self, state: &mut State, dy: f32, bounds: Rectangle, content_bounds: Rectangle,
+		shell: &mut Shell<'_, Message>,
+	) {
+		operation::Scrollable::scroll_by(
+			state,
+			operation::scrollable::AbsoluteOffset { x: 0.0, y: dy },
+			bounds,
+			content_bounds,
+		);
+		state.sync_current(bounds, content_bounds);
+		shell.request_redraw();
+
+		if let Some(on_scroll) = &self.on_scroll {
+			shell.publish(on_scroll());
+		}
+	}
+
 	/// Calls `f` for every materialized child together with its tree and layout.
 	fn for_each_child<'b>(
 		&'b self, children: &'b [Tree], layout: Layout<'b>,
@@ -430,6 +463,15 @@ impl Offset {
 	}
 }
 
+#[derive(Debug, Clone, Copy)]
+struct TouchScroll {
+	finger: touch::Finger,
+	/// Where the finger was when it last scrolled the content (or went down).
+	last: Point,
+	/// Whether the touch has moved past [`TOUCH_SLOP`] and now scrolls.
+	dragging: bool,
+}
+
 #[derive(Clone, Default)]
 struct State {
 	current: Vector,
@@ -440,6 +482,10 @@ struct State {
 	handle_clicked: bool,
 	/// Row indices materialized by a virtual list, parallel to `tree.children`.
 	rows: Range<usize>,
+	/// The visible rows last published through `on_visible_rows`.
+	reported_visible: Option<Range<usize>>,
+	/// A finger that went down on the content, possibly scrolling it.
+	touch: Option<TouchScroll>,
 }
 
 impl State {
@@ -528,6 +574,117 @@ impl operation::Scrollable for State {
 			Offset::Absolute((target.x + offset.x).clamp(0.0, max.x)),
 			Offset::Absolute((target.y + offset.y).clamp(0.0, max.y)),
 		);
+	}
+}
+
+/// Scrolls the scrollable with the id `scrollable` just enough to bring the
+/// widget with the id `target` into view, e.g. a card that just expanded. A
+/// target taller than the viewport is aligned to its top, so as much of it
+/// shows as fits, starting from where it begins.
+///
+/// `target` must report itself as a container with that id, e.g.
+/// `container(card).id(...)`, and be inside the scrollable.
+pub fn scroll_into_view<T>(scrollable: impl Into<Id>, target: impl Into<Id>) -> Task<T>
+where
+	T: Send + 'static,
+{
+	widget::operate(ScrollIntoView {
+		scrollable: scrollable.into(),
+		target: Target::Widget(target.into()),
+		viewport: None,
+		target_bounds: None,
+	})
+	.discard()
+}
+
+/// Scrolls the scrollable with the id `scrollable` just enough to bring the
+/// content from `top` down `height` into view, like [`scroll_into_view`].
+/// For what may not be built, like a row of a [`neo_virtual_list`].
+pub fn scroll_range_into_view<T>(scrollable: impl Into<Id>, top: f32, height: f32) -> Task<T>
+where
+	T: Send + 'static,
+{
+	widget::operate(ScrollIntoView {
+		scrollable: scrollable.into(),
+		target: Target::Range { top, height },
+		viewport: None,
+		target_bounds: None,
+	})
+	.discard()
+}
+
+struct ScrollIntoView {
+	scrollable: Id,
+	target: Target,
+	/// The scrollable's bounds, content bounds and scroll offset, once found.
+	viewport: Option<(Rectangle, Rectangle, Vector)>,
+	/// The target widget's bounds, once found.
+	target_bounds: Option<Rectangle>,
+}
+
+enum Target {
+	/// A container with this id.
+	Widget(Id),
+	/// From `top` of the content, `height` down.
+	Range { top: f32, height: f32 },
+}
+
+impl widget::Operation for ScrollIntoView {
+	fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+		operate(self);
+	}
+
+	fn scrollable(
+		&mut self, id: Option<&Id>, bounds: Rectangle, content_bounds: Rectangle,
+		translation: Vector, _state: &mut dyn operation::Scrollable,
+	) {
+		if id == Some(&self.scrollable) {
+			self.viewport = Some((bounds, content_bounds, translation));
+		}
+	}
+
+	fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+		// Only after the scrollable: the target must be inside it.
+		if let Target::Widget(target) = &self.target
+			&& self.viewport.is_some()
+			&& id == Some(target)
+		{
+			self.target_bounds = Some(bounds);
+		}
+	}
+
+	fn finish(&self) -> operation::Outcome<()> {
+		let Some((bounds, content_bounds, translation)) = self.viewport else {
+			return operation::Outcome::None;
+		};
+		// In the scrollable's unscrolled content coordinates.
+		let (top, height) = match self.target {
+			Target::Widget(_) => {
+				let Some(target) = self.target_bounds else {
+					return operation::Outcome::None;
+				};
+				(target.y - content_bounds.y, target.height)
+			}
+			Target::Range { top, height } => (top, height),
+		};
+		let bottom = top + height;
+
+		let y = if bottom > translation.y + bounds.height {
+			// Below the fold: bring the bottom up, but never past the top.
+			(bottom - bounds.height).min(top)
+		} else if top < translation.y {
+			top
+		} else {
+			return operation::Outcome::None;
+		};
+
+		operation::Outcome::Chain(Box::new(operation::scrollable::scroll_to(
+			self.scrollable.clone(),
+			operation::scrollable::AbsoluteOffset {
+				x: None,
+				y: Some(y),
+			},
+		)))
 	}
 }
 
@@ -733,6 +890,7 @@ where
 
 		match event {
 			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerPressed { .. })
 				if geometry.max_scroll_y > 0.0 && state.handle_hovered =>
 			{
 				if let Some(position) = cursor.position() {
@@ -746,6 +904,7 @@ where
 				}
 			}
 			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerPressed { .. })
 				if geometry.max_scroll_y > 0.0 && is_over_track =>
 			{
 				if let Some(position) = cursor.position() {
@@ -767,6 +926,7 @@ where
 				}
 			}
 			Event::Mouse(mouse::Event::CursorMoved { position })
+			| Event::Touch(touch::Event::FingerMoved { position, .. })
 				if matches!(state.interaction, ScrollbarInteraction::Dragging { .. }) =>
 			{
 				let ScrollbarInteraction::Dragging { grab_offset } = state.interaction else {
@@ -783,6 +943,7 @@ where
 				}
 			}
 			Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
 				if state.handle_clicked =>
 			{
 				state.interaction = ScrollbarInteraction::None;
@@ -825,19 +986,42 @@ where
 					shell.publish(on_scroll());
 				}
 			}
+			Event::Touch(touch::Event::FingerMoved { id, .. })
+				if state
+					.touch
+					.is_some_and(|touch| touch.finger == *id && touch.dragging) =>
+			{
+				if let Some(position) = cursor.position()
+					&& let Some(touch) = &mut state.touch
+				{
+					let dy = touch.last.y - position.y;
+					touch.last = position;
+					self.touch_scroll_by(state, dy, bounds, content_bounds, shell);
+				}
+				handled = true;
+				shell.capture_event();
+			}
+			Event::Touch(
+				touch::Event::FingerLifted { id, .. } | touch::Event::FingerLost { id, .. },
+			) if state.touch.is_some_and(|touch| touch.finger == *id) => {
+				// The content already got a `FingerLost` when the drag started.
+				if state.touch.take().is_some_and(|touch| touch.dragging) {
+					handled = true;
+					shell.capture_event();
+				}
+			}
 			_ => (),
 		}
 
 		let current = state.current;
 		let built_rows = state.rows.clone();
+		let child_viewport = Rectangle {
+			x: bounds.x + current.x,
+			y: bounds.y + current.y,
+			..bounds
+		};
 
 		if !handled {
-			let child_viewport = Rectangle {
-				x: bounds.x + current.x,
-				y: bounds.y + current.y,
-				..bounds
-			};
-
 			self.for_each_child_mut(&mut tree.children, layout, |child, tree, layout| {
 				child.as_widget_mut().update(
 					tree,
@@ -851,6 +1035,66 @@ where
 			});
 		}
 
+		// Touch scrolling is decided after the content saw the event, so taps
+		// still reach it and a nested scrollable that captures the move wins.
+		if !handled && let Event::Touch(touch_event) = event {
+			let state = tree.state.downcast_mut::<State>();
+
+			match *touch_event {
+				touch::Event::FingerPressed { id, .. }
+					if geometry.max_scroll_y > 0.0 && is_over_viewport =>
+				{
+					state.touch = cursor.position().map(|position| TouchScroll {
+						finger: id,
+						last: position,
+						dragging: false,
+					});
+				}
+				touch::Event::FingerMoved { id, position } => {
+					if let Some(touch) = state.touch.filter(|t| t.finger == id && !t.dragging) {
+						if shell.is_event_captured() {
+							state.touch = None;
+						} else if let Some(cursor_position) = cursor.position()
+							&& (cursor_position.y - touch.last.y).abs() > TOUCH_SLOP
+						{
+							state.touch = Some(TouchScroll {
+								last: cursor_position,
+								dragging: true,
+								..touch
+							});
+							self.touch_scroll_by(
+								state,
+								touch.last.y - cursor_position.y,
+								bounds,
+								content_bounds,
+								shell,
+							);
+
+							// The touch is a scroll now, not a press on the content.
+							let lost = Event::Touch(touch::Event::FingerLost { id, position });
+							self.for_each_child_mut(
+								&mut tree.children,
+								layout,
+								|child, tree, layout| {
+									child.as_widget_mut().update(
+										tree,
+										&lost,
+										layout,
+										cursor + current,
+										renderer,
+										shell,
+										&child_viewport,
+									);
+								},
+							);
+							shell.capture_event();
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+
 		// Re-materialize rows once the visible ones are no longer all built.
 		if let Content::Virtual(virt) = &self.content {
 			let visible = virt.visible_range(current.y, bounds.height, 0);
@@ -859,6 +1103,14 @@ where
 				&& (visible.start < built_rows.start || visible.end > built_rows.end)
 			{
 				shell.invalidate_layout();
+			}
+
+			if let Some(on_visible_rows) = &self.on_visible_rows {
+				let state = tree.state.downcast_mut::<State>();
+				if state.reported_visible.as_ref() != Some(&visible) {
+					state.reported_visible = Some(visible.clone());
+					shell.publish(on_visible_rows(visible));
+				}
 			}
 		}
 	}
@@ -894,7 +1146,7 @@ where
 
 	fn draw(
 		&self, tree: &Tree, renderer: &mut Renderer, theme: &Theme, style: &renderer::Style,
-		layout: Layout<'_>, cursor: mouse::Cursor, _viewport: &Rectangle,
+		layout: Layout<'_>, cursor: mouse::Cursor, parent_viewport: &Rectangle,
 	) {
 		let state = tree.state.downcast_ref::<State>();
 		let bounds = layout.bounds();
@@ -911,23 +1163,23 @@ where
 			|_renderer| {},
 		);
 
-		let viewport = Rectangle {
-			x: content_bounds.x + state.current.x,
-			y: content_bounds.y + state.current.y,
-			..content_bounds
-		};
+		// Layers don't inherit their parent's clip, so clip to the part that is
+		// actually visible (e.g. when nested inside another scrollable).
+		if let Some(clip_bounds) = content_bounds.intersection(parent_viewport) {
+			let viewport = clip_bounds + state.current;
 
-		renderer.with_layer(content_bounds, |renderer| {
-			renderer.with_translation(-state.current, |renderer| {
-				self.for_each_child(&tree.children, layout, |child, tree, layout| {
-					if layout.bounds().intersects(&viewport) {
-						child
-							.as_widget()
-							.draw(tree, renderer, theme, style, layout, cursor, &viewport);
-					}
+			renderer.with_layer(clip_bounds, |renderer| {
+				renderer.with_translation(-state.current, |renderer| {
+					self.for_each_child(&tree.children, layout, |child, tree, layout| {
+						if layout.bounds().intersects(&viewport) {
+							child
+								.as_widget()
+								.draw(tree, renderer, theme, style, layout, cursor, &viewport);
+						}
+					});
 				});
 			});
-		});
+		}
 
 		neo_surface::draw(
 			renderer,
@@ -984,5 +1236,80 @@ where
 				handle.background,
 			);
 		}
+	}
+}
+
+#[cfg(test)]
+mod touch_tests {
+	use iced::advanced::{Layout, Widget, layout, mouse, shell, widget::Tree};
+	use iced::{Event, Point, Rectangle, Size, touch, window};
+
+	use super::{NeoScrollable, State};
+	use crate::widgets::neo_button;
+
+	/// A 100x100 scrollable over a 1000px tall button publishing `1`. Each
+	/// finger y is sent at x = 10 (press, moves..., lift); returns the scroll
+	/// offset and the published messages.
+	fn swipe(ys: &[f32]) -> (f32, Vec<u8>) {
+		let mut scrollable = NeoScrollable::<u8, (), ()>::new(
+			neo_button(iced::widget::Space::new().width(50).height(1000)).on_press(1),
+		);
+		let mut tree = Tree::new(&scrollable as &dyn Widget<u8, (), ()>);
+		scrollable.diff(&mut tree);
+		let node = scrollable.layout(
+			&mut tree,
+			&(),
+			&layout::Limits::new(Size::ZERO, Size::new(100.0, 100.0)),
+		);
+		let mut bus = shell::Bus::new();
+		let finger = touch::Finger(0);
+
+		for (index, &y) in ys.iter().enumerate() {
+			let position = Point::new(10.0, y);
+			let event = if index == 0 {
+				touch::Event::FingerPressed {
+					id: finger,
+					position,
+				}
+			} else if index == ys.len() - 1 {
+				touch::Event::FingerLifted {
+					id: finger,
+					position,
+				}
+			} else {
+				touch::Event::FingerMoved {
+					id: finger,
+					position,
+				}
+			};
+			scrollable.update(
+				&mut tree,
+				&Event::Touch(event),
+				Layout::new(&node),
+				mouse::Cursor::Available(position),
+				&(),
+				&mut iced::advanced::Shell::new(&window::Headless, shell::Waker::noop(), &mut bus),
+				&Rectangle::with_size(Size::new(100.0, 100.0)),
+			);
+		}
+
+		let messages = bus.into_iter().collect();
+		(tree.state.downcast_ref::<State>().current.y, messages)
+	}
+
+	#[test]
+	fn tap_reaches_content() {
+		assert_eq!(swipe(&[50.0, 52.0, 52.0]), (0.0, vec![1]));
+	}
+
+	#[test]
+	fn drag_scrolls_and_cancels_content_press() {
+		// 5px stays under the slop; then the content follows the finger.
+		assert_eq!(swipe(&[50.0, 45.0, 20.0, 10.0, 10.0]), (40.0, vec![]));
+	}
+
+	#[test]
+	fn drag_clamps_to_content() {
+		assert_eq!(swipe(&[50.0, 70.0, 90.0, 90.0]).0, 0.0);
 	}
 }

@@ -6,6 +6,7 @@ use iced::{
 		Layout, Shell, Widget, layout, mouse, overlay, renderer,
 		widget::{Operation, Tree, tree},
 	},
+	touch,
 	widget::{Id, TextInput, text_input},
 	window,
 };
@@ -412,9 +413,15 @@ impl Default for FieldState {
 impl FieldState {
 	fn observe(&mut self, event: &Event, over: bool, now: Instant) -> bool {
 		let pressed = match event {
-			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if over => true,
+			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerPressed { .. })
+				if over =>
+			{
+				true
+			}
 			Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
 			| Event::Mouse(mouse::Event::CursorLeft)
+			| Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
 			| Event::Window(window::Event::Unfocused) => false,
 			Event::Window(window::Event::RedrawRequested(now)) => {
 				return self.pressed.is_animating(*now);

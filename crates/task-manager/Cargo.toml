@@ -7,20 +7,42 @@ edition.workspace = true
 documentation.workspace = true
 
 [dependencies]
+clap.workspace = true
 daemon-common.workspace = true
 float-ord.workspace = true
+freedesktop-desktop-entry.workspace = true
 human_bytes = { version = "0.4.3", features = ["fast"] }
 iced.workspace = true
+jiff.workspace = true
 # iced_plot = { git = "https://github.com/IcyTv/iced_plot", version = "0.5.0", features = [
 #   "canvas",
 # ] }
 log.workspace = true
 neo-widgets.workspace = true
-nix = { workspace = true, features = ["dir", "fs"] }
+niri-ipc.workspace = true
+nix = { workspace = true, features = ["dir", "fs", "ioctl", "net", "sched", "time"] }
+nvml-wrapper = "0.13.0"
+# Only its gpu_metrics parser; without `link_drm` it needs no libdrm.
+libdrm_amdgpu_sys = { version = "0.9.0", default-features = false }
 procfs = "0.18.0"
+rustc-hash = "2.1.4"
 strum = { version = "0.28.0", features = ["derive"] }
+thousands = "0.2.0"
 tokio.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+whoami = "2.1.3"
 zbus.workspace = true
+zbus_systemd = { version = "0.26201.0", features = [
+  "systemd1",
+  "zbus-async-tokio",
+], optional = true }
+futures.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = ["systemd"]
+systemd = ["dep:zbus_systemd"]

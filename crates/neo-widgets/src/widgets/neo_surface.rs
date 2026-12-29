@@ -73,10 +73,34 @@ impl Default for NeoContentSurfaceStyle {
 	}
 }
 
+/// Lays out `content` centred in the surface.
 pub fn layout<Message, Theme, Renderer>(
 	content: &mut Element<'_, Message, Theme, Renderer>, tree: &mut widget::Tree,
 	renderer: &Renderer, limits: &layout::Limits, width: Length, height: Length,
 	style: NeoContentSurfaceStyle,
+) -> layout::Node
+where
+	Renderer: renderer::Renderer,
+{
+	layout_aligned(
+		content,
+		tree,
+		renderer,
+		limits,
+		width,
+		height,
+		style,
+		Alignment::Center,
+	)
+}
+
+/// Lays out `content` centred horizontally and placed vertically by `align_y`,
+/// which matters when the surface is taller than its content.
+#[allow(clippy::too_many_arguments)]
+pub fn layout_aligned<Message, Theme, Renderer>(
+	content: &mut Element<'_, Message, Theme, Renderer>, tree: &mut widget::Tree,
+	renderer: &Renderer, limits: &layout::Limits, width: Length, height: Length,
+	style: NeoContentSurfaceStyle, align_y: Alignment,
 ) -> layout::Node
 where
 	Renderer: renderer::Renderer,
@@ -100,7 +124,7 @@ where
 				.as_widget_mut()
 				.layout(&mut tree.children[0], renderer, &limits.loose())
 		},
-		|content, size| content.align(Alignment::Center, Alignment::Center, size),
+		|content, size| content.align(Alignment::Center, align_y, size),
 	)
 }
 

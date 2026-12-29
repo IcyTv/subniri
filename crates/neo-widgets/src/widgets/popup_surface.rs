@@ -5,6 +5,7 @@ use iced::{
 		Layout, Shell, Widget, layout, mouse, overlay, renderer,
 		widget::{self, Tree},
 	},
+	touch,
 };
 
 pub fn popup_surface<'a, Message: 'a>(
@@ -205,7 +206,11 @@ impl<Message, Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, R
 			let point = cursor.position();
 			if let Some(on_outside) = &self.on_outside {
 				if !state.pressed
-					&& matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
+					&& matches!(
+						event,
+						Event::Mouse(mouse::Event::ButtonPressed(_))
+							| Event::Touch(touch::Event::FingerPressed { .. })
+					)
 					&& point.is_some_and(|point| {
 						layout.bounds().contains(point) && !clip.contains(point)
 					}) {
@@ -216,6 +221,7 @@ impl<Message, Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, R
 				if matches!(
 					event,
 					Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+						| Event::Touch(touch::Event::FingerPressed { .. })
 				) && point.is_some_and(|point| clip.contains(point))
 				{
 					state.pressed = true;
@@ -223,8 +229,14 @@ impl<Message, Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, R
 				let left = matches!(
 					event,
 					Event::Mouse(mouse::Event::CursorLeft)
+						| Event::Touch(touch::Event::FingerLost { .. })
 						| Event::Window(iced::window::Event::Unfocused)
-				) || matches!(event,Event::Mouse(mouse::Event::CursorMoved { position }) if !layout.bounds().contains(*position));
+				) || matches!(
+					event,
+					Event::Mouse(mouse::Event::CursorMoved { position })
+					| Event::Touch(touch::Event::FingerMoved { position, .. })
+						if !layout.bounds().contains(*position)
+				);
 				if state.pressed && left {
 					state.pressed = false;
 					self.content.as_widget_mut().update(
@@ -250,6 +262,7 @@ impl<Message, Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, R
 			if matches!(
 				event,
 				Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+					| Event::Touch(touch::Event::FingerLifted { .. })
 			) {
 				state.pressed = false;
 			}

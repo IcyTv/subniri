@@ -9,7 +9,7 @@ use iced::{
 		Layout, Widget, layout, mouse, renderer,
 		widget::{self, Tree, operation::Focusable, tree},
 	},
-	keyboard,
+	keyboard, touch,
 	widget::Id,
 	window,
 };
@@ -416,7 +416,12 @@ where
 		let state = tree.state.downcast_mut::<State>();
 		let bounds = layout.bounds();
 		let over = cursor.is_over(bounds);
-		if !self.focus_on_click && matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) {
+		if !self.focus_on_click
+			&& matches!(
+				event,
+				Event::Mouse(mouse::Event::ButtonPressed(_))
+					| Event::Touch(touch::Event::FingerPressed { .. })
+			) {
 			// Also clear a previous keyboard ring when clicking another control.
 			if state.focused {
 				shell.request_redraw();
@@ -466,7 +471,10 @@ where
 					shell.capture_event();
 				}
 			}
+			// Backends move the cursor to the finger before dispatching, so
+			// `over` (and the translated cursor inside scrollables) holds for touch.
 			Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerPressed { .. })
 				if self.enabled && over && !is_captured =>
 			{
 				state.focused = self.focusable && self.focus_on_click;
@@ -498,7 +506,9 @@ where
 					shell.capture_event();
 				}
 			}
-			Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused)
+			Event::Mouse(mouse::Event::CursorLeft)
+			| Event::Touch(touch::Event::FingerLost { .. })
+			| Event::Window(window::Event::Unfocused)
 				if self.enabled && state.pressed.value() =>
 			{
 				state.pressed = state.pressed.clone().go(false, Instant::now());
@@ -506,6 +516,7 @@ where
 				shell.capture_event();
 			}
 			Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+			| Event::Touch(touch::Event::FingerLifted { .. })
 				if self.enabled && state.pressed.value() =>
 			{
 				if over
@@ -737,5 +748,70 @@ mod tests {
 		assert!(tree.state.downcast_ref::<State>().is_focused());
 		// Other applications retain the original opt-in click-to-focus behavior.
 		assert!(NeoButton::<u8, (), ()>::new(iced::widget::Space::new()).focus_on_click);
+	}
+
+	/// Sends `events` to a 40x30 button with the cursor at (10, 10) and
+	/// returns the published messages.
+	fn tap_button(button: &mut NeoButton<'_, u8, (), ()>, events: &[Event]) -> Vec<u8> {
+		let mut tree = Tree::new(&*button as &dyn Widget<u8, (), ()>);
+		button.diff(&mut tree);
+		let layout = button.layout(
+			&mut tree,
+			&(),
+			&layout::Limits::new(iced::Size::ZERO, iced::Size::new(100.0, 100.0)),
+		);
+		let mut bus = iced::advanced::shell::Bus::new();
+		for event in events {
+			button.update(
+				&mut tree,
+				event,
+				Layout::new(&layout),
+				mouse::Cursor::Available(Point::new(10.0, 10.0)),
+				&(),
+				&mut iced::advanced::Shell::new(
+					&window::Headless,
+					iced::advanced::shell::Waker::noop(),
+					&mut bus,
+				),
+				&Rectangle::with_size(iced::Size::new(100.0, 100.0)),
+			);
+		}
+		bus.into_iter().collect()
+	}
+
+	fn finger(event: fn(touch::Finger, Point) -> touch::Event) -> Event {
+		Event::Touch(event(touch::Finger(0), Point::new(10.0, 10.0)))
+	}
+
+	#[test]
+	fn tap_presses_button() {
+		let mut button =
+			NeoButton::<u8, (), ()>::new(iced::widget::Space::new().width(40).height(30))
+				.on_press_started_with_bounds(|_| 1)
+				.on_press(2);
+		let messages = tap_button(
+			&mut button,
+			&[
+				finger(|id, position| touch::Event::FingerPressed { id, position }),
+				finger(|id, position| touch::Event::FingerLifted { id, position }),
+			],
+		);
+		assert_eq!(messages, vec![1, 2]);
+	}
+
+	#[test]
+	fn lost_touch_does_not_press_button() {
+		let mut button =
+			NeoButton::<u8, (), ()>::new(iced::widget::Space::new().width(40).height(30))
+				.on_press(2);
+		let messages = tap_button(
+			&mut button,
+			&[
+				finger(|id, position| touch::Event::FingerPressed { id, position }),
+				finger(|id, position| touch::Event::FingerLost { id, position }),
+				finger(|id, position| touch::Event::FingerLifted { id, position }),
+			],
+		);
+		assert!(messages.is_empty());
 	}
 }

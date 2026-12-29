@@ -195,7 +195,8 @@ pub fn parent_clicks<Owner: Copy + Eq + Send + 'static>(
 ) -> iced::Subscription<Event<Owner>> {
 	iced::Subscription::batch(edges.into_iter().map(|(parent, child)| {
 		iced::event::listen_with(|event, _, id| match event {
-			iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(id),
+			iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
+			| iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(id),
 			_ => None,
 		})
 		.with((parent, child))

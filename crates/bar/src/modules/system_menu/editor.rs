@@ -8,7 +8,7 @@ use iced::{
 		widget::{Tree, tree},
 	},
 	keyboard::{self, key::Named},
-	window,
+	touch, window,
 };
 use neo_widgets::{animation::geometry::RectangleMotion, style::Colors};
 use std::time::Instant;
@@ -387,6 +387,7 @@ impl<Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, Renderer>
 				.is_some_and(|point| viewport.contains(point) && layout.bounds().contains(point));
 			match event {
 				Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+				| Event::Touch(touch::Event::FingerPressed { .. })
 					if inside && !shell.is_event_captured() =>
 				{
 					if let Some(point) = point {
@@ -415,7 +416,10 @@ impl<Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, Renderer>
 						}
 					}
 				}
-				Event::Mouse(mouse::Event::CursorMoved { position }) if state.press.is_some() => {
+				Event::Mouse(mouse::Event::CursorMoved { position })
+				| Event::Touch(touch::Event::FingerMoved { position, .. })
+					if state.press.is_some() =>
+				{
 					if let Some(press) = &mut state.press {
 						let preview = self.move_press(press, point.unwrap_or(*position));
 						shell.publish(Message::PreviewTiles(Some(preview)));
@@ -424,6 +428,7 @@ impl<Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, Renderer>
 					shell.request_redraw();
 				}
 				Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+				| Event::Touch(touch::Event::FingerLifted { .. })
 					if state.press.is_some() =>
 				{
 					if let Some(mut press) = state.press.take() {
@@ -462,7 +467,10 @@ impl<Renderer: iced::advanced::Renderer> Widget<Message, iced::Theme, Renderer>
 					shell.publish(Message::PreviewTiles(None));
 					shell.request_redraw();
 				}
-				Event::Mouse(mouse::Event::CursorLeft) if state.press.is_some() => {
+				Event::Mouse(mouse::Event::CursorLeft)
+				| Event::Touch(touch::Event::FingerLost { .. })
+					if state.press.is_some() =>
+				{
 					if let Some(press) = state.press.take() {
 						state.handoff_drag(&press);
 					}

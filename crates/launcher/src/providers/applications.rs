@@ -255,7 +255,7 @@ impl Provider for ApplicationProvider {
 				{
 					match tokio::time::timeout(
 						Duration::from_secs(2),
-						move_process_to_systemd_scope(pid),
+						move_process_to_systemd_scope(pid, entry.appid.as_str()),
 					)
 					.await
 					{
@@ -400,7 +400,10 @@ fn close_inherited_fds(max_fd: i32, keep_fd: i32) {
 	}
 }
 
-async fn move_process_to_systemd_scope(pid: u32) -> zbus::Result<()> {
+/// Moves `pid` into `app-avalaunch-<app id>-<pid>.scope`, following the XDG
+/// convention for app units, so tools such as the task manager can tell which
+/// app the scope's processes belong to.
+async fn move_process_to_systemd_scope(pid: u32, app_id: &str) -> zbus::Result<()> {
 	let connection = zbus::Connection::session().await?;
 	let proxy = zbus::Proxy::new(
 		&connection,
@@ -410,8 +413,8 @@ async fn move_process_to_systemd_scope(pid: u32) -> zbus::Result<()> {
 	)
 	.await?;
 
-	let unit = format!("avalaunch-app-{pid}.scope");
-	let description = format!("Application launched by avalaunch ({pid})");
+	let unit = format!("app-avalaunch-{}-{pid}.scope", escape_unit_name(app_id));
+	let description = format!("{app_id} launched by avalaunch");
 	let properties = [
 		("Description", Value::new(description)),
 		("PIDs", Value::new(vec![pid])),
@@ -431,6 +434,23 @@ async fn move_process_to_systemd_scope(pid: u32) -> zbus::Result<()> {
 		.await?;
 
 	Ok(())
+}
+
+/// Escapes `name` for use in a unit name, like `systemd-escape`. Dashes are
+/// escaped too: unescaped ones separate the fields of an app unit's name.
+fn escape_unit_name(name: &str) -> String {
+	let mut escaped = String::with_capacity(name.len());
+	for (index, byte) in name.bytes().enumerate() {
+		let keep = byte.is_ascii_alphanumeric()
+			|| matches!(byte, b'_' | b':')
+			|| (byte == b'.' && index > 0);
+		if keep {
+			escaped.push(char::from(byte));
+		} else {
+			escaped.push_str(&format!("\\x{byte:02x}"));
+		}
+	}
+	escaped
 }
 
 fn running_under_systemd_service() -> bool {
@@ -607,6 +627,13 @@ fn typo_options(value: &LauncherTypoSearch) -> TypoOptions {
 mod tests {
 	use super::*;
 	use crate::providers::{Revision, SessionId};
+
+	#[test]
+	fn escapes_unit_names_like_systemd() {
+		assert_eq!(escape_unit_name("org.gnome.Nautilus"), "org.gnome.Nautilus");
+		assert_eq!(escape_unit_name("google-chrome"), "google\\x2dchrome");
+		assert_eq!(escape_unit_name(".hidden app"), "\\x2ehidden\\x20app");
+	}
 
 	#[tokio::test]
 	async fn discovery_refresh_replaces_live_results_for_the_unchanged_query() {

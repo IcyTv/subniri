@@ -1,5 +1,5 @@
 use iced::{
-	Color, Element, Event, Length, Padding, Rectangle,
+	Alignment, Color, Element, Event, Length, Padding, Rectangle,
 	advanced::{
 		Layout, Shell, Widget, layout, mouse, renderer,
 		widget::{self, Operation, Tree},
@@ -22,6 +22,10 @@ pub struct NeoCard<'a, Message, Theme = iced::Theme, Renderer = iced::Renderer> 
 	style: NeoCardStyle,
 	width: Length,
 	height: Length,
+	align_y: Alignment,
+	/// Reported to operations, as a container's is, e.g. for
+	/// `scroll_into_view` to find the card.
+	id: Option<widget::Id>,
 }
 
 impl<'a, Message, Theme, Renderer> NeoCard<'a, Message, Theme, Renderer> {
@@ -31,7 +35,18 @@ impl<'a, Message, Theme, Renderer> NeoCard<'a, Message, Theme, Renderer> {
 			style: NeoCardStyle::default(),
 			width: Length::Shrink,
 			height: Length::Shrink,
+			align_y: Alignment::Center,
+			id: None,
 		}
+	}
+
+	/// Names the card for operations, e.g. `scroll_into_view`. Unlike
+	/// wrapping it in an identified container, this keeps the limits it's
+	/// laid out with: a container loosens them, so a card in a
+	/// `stretch_grid` would no longer stretch.
+	pub fn id(mut self, id: impl Into<widget::Id>) -> Self {
+		self.id = Some(id.into());
+		self
 	}
 
 	pub fn style(mut self, style: NeoCardStyle) -> Self {
@@ -68,6 +83,18 @@ impl<'a, Message, Theme, Renderer> NeoCard<'a, Message, Theme, Renderer> {
 		self.style.padding = padding.into();
 		self
 	}
+
+	/// Where the content sits when the card is taller than it, e.g. when a
+	/// grid stretches the card; centred by default.
+	pub fn align_y(mut self, align_y: impl Into<Alignment>) -> Self {
+		self.align_y = align_y.into();
+		self
+	}
+
+	pub fn pad_to_border(mut self) -> Self {
+		self.style.padding = self.style.surface.border_width.into();
+		self
+	}
 }
 
 impl<'a, Message: 'a, Theme: 'a, Renderer: iced::advanced::Renderer + 'a>
@@ -94,7 +121,7 @@ where
 	fn layout(
 		&mut self, tree: &mut widget::Tree, renderer: &Renderer, limits: &layout::Limits,
 	) -> layout::Node {
-		neo_surface::layout(
+		neo_surface::layout_aligned(
 			&mut self.content,
 			tree,
 			renderer,
@@ -102,6 +129,7 @@ where
 			self.width,
 			self.height,
 			self.style,
+			self.align_y,
 		)
 	}
 
@@ -125,6 +153,7 @@ where
 		&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer,
 		operation: &mut dyn Operation,
 	) {
+		operation.container(self.id.as_ref(), layout.bounds());
 		operation.traverse(&mut |operation| {
 			self.content.as_widget_mut().operate(
 				#[allow(clippy::indexing_slicing)]
